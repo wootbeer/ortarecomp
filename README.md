@@ -90,7 +90,7 @@ to use your user folder instead.
   lists them all.
 - Needs a 64-bit PC with a Vulkan graphics driver: Windows 10/11, or
   Linux / Steam Deck; or Android 11+ (preview, below). No Visual C++
-  runtime needed on Windows. Linux needs glibc 2.34 or newer (Steam Deck,
+  runtime needed on Windows. Linux needs glibc 2.35 or newer (Steam Deck,
   Ubuntu 22.04 and newer are fine).
 
 ## Frame Generation

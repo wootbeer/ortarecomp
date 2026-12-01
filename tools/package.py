@@ -26,6 +26,31 @@ BUILD = os.path.join(ROOT, "build-release")
 DIST = os.path.join(ROOT, "dist")
 
 
+
+# The newest glibc the Linux binary may need: what Ubuntu 22.04 has, where
+# releases are built (BUILDING.md). Built on a newer system, it needs that
+# system's (2.38 on Ubuntu 24.04: __isoc23_strtol, strlcpy) and will not start
+# on older ones.
+GLIBC_MAX = (2, 35)
+
+
+def check_glibc(binary):
+    """Print the highest GLIBC_x.y the binary references; warn past GLIBC_MAX."""
+    try:
+        out = subprocess.run(["objdump", "-T", binary], capture_output=True, text=True, check=True).stdout
+    except (OSError, subprocess.CalledProcessError) as e:
+        print(f"note: could not run objdump -T to check the glibc needed ({e})")
+        return
+    found = [tuple(int(x) for x in m) for m in re.findall(r"GLIBC_(\d+)\.(\d+)", out)]
+    if not found:
+        print("note: no GLIBC_ versions found in the binary")
+        return
+    need = max(found)
+    print(f"needs glibc {need[0]}.{need[1]} or newer")
+    if need > GLIBC_MAX:
+        print(f"WARNING: newer than {GLIBC_MAX[0]}.{GLIBC_MAX[1]} (Ubuntu 22.04): this build will not start on "
+              "older systems; build releases on Ubuntu 22.04 (BUILDING.md)")
+
 def run(*cmd):
     print("+", " ".join(cmd), flush=True)
     if subprocess.run(cmd, cwd=ROOT).returncode != 0:
@@ -60,6 +85,7 @@ def main():
         shutil.copyfile(files[0][0], stripped)
         run("strip", "--strip-debug", stripped)
         os.chmod(stripped, 0o755)
+        check_glibc(stripped)
         files = [(stripped, exe)]
     files += [(os.path.join(ROOT, n), n) for n in ("README.md", "CHANGELOG.md", "COPYING")]
     files += [(os.path.join(ROOT, "licenses", n), f"licenses/{n}")

@@ -1,5 +1,13 @@
 # Changelog
 
+## Next
+
+### Fixed
+
+- **Linux, Steam Deck and Android:** a game folder whose files are in
+  capitals (DEFAULT.XBE, as some extraction tools write it) was turned away
+  by the launcher.
+
 ## v0.1.16 (beta)
 
 ### Added
