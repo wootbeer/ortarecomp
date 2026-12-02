@@ -15,8 +15,10 @@
 
 #include "../config.h"
 #include "../input_map.h"
+#ifndef PDO_LAUNCHER_ONLY
 #include "renderer.h"
 #include "../audio/mixer.h"
+#endif
 #ifdef PDO_HAVE_LSFG
 #include "lsfg_present.h"
 #endif
@@ -24,7 +26,16 @@
 #include <stdio.h>
 #include <string.h>
 
+#ifndef PDO_LAUNCHER_ONLY
 #include "guest/program.h"
+#else
+/* The launcher alone (no generated code yet, CMakeLists.txt): no game, no
+ * renderer or mixer behind the menu. Its picture is 4:3 and it has no frame
+ * generation. */
+float pdo_widescreen_ratio(void) { return 4.0f / 3.0f; }
+bool pdo_widescreen_needs_restart(void) { return false; }
+static bool pdo_gfx_lsfg_active(void) { return false; }
+#endif
 #ifdef __ANDROID__
 #include "android/android_gpu.h"
 #endif
@@ -335,6 +346,10 @@ static void page_back(void)
  * still apply. */
 static bool item_inactive(int item)
 {
+#ifdef PDO_LAUNCHER_ONLY
+    (void)item;
+    return false;
+#else
     if (launcher || pdo_program_active() == PDO_PROGRAM_ORTA)
         return false;
     switch (item) {
@@ -345,6 +360,7 @@ static bool item_inactive(int item)
     default:
         return false;
     }
+#endif
 }
 
 /* Change the selected line by one step: dir -1 or +1. */
@@ -396,7 +412,9 @@ static void change(int dir)
     case ITEM_TOUCH_ALPHA: s->touch_opacity = SDL_clamp(s->touch_opacity + 5 * dir, 10, 100); break;
     case ITEM_3D:
         s->audio_out = (s->audio_out + PDO_AUDIO_COUNT + dir) % PDO_AUDIO_COUNT;
+#ifndef PDO_LAUNCHER_ONLY
         pdo_mixer_apply_output();
+#endif
         break;
     case ITEM_HRTF:   s->hrtf = !s->hrtf; break;
     case ITEM_FPS:    s->show_fps = !s->show_fps; break;
@@ -745,7 +763,11 @@ void pdo_overlay_frame(void)
     {   /* "Building shaders" while the renderer makes them (more than half a
          * second of it, so a single quick one shows nothing) */
         static Uint64 since;
+#ifndef PDO_LAUNCHER_ONLY
         bool b = pdo_gfx_building();
+#else
+        bool b = false;
+#endif
         bool show;
         if (!b)
             since = 0;
@@ -1092,8 +1114,10 @@ static const char *help_of(int item)
 {
     if (item_inactive(item))
         return "No effect on Panzer Dragoon: it draws its own picture.";
+#ifndef PDO_LAUNCHER_ONLY
     if (item == ITEM_MSAA && !launcher && pdo_program_active() != PDO_PROGRAM_ORTA)
         return "Panzer Dragoon: only FXAA applies.";
+#endif
     switch (item) {
     case ITEM_SCALE:  return "Multiples of 640x480.";
     case ITEM_MSAA:   return "Smoother edges. MSAA is best.";

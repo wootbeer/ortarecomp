@@ -374,4 +374,8 @@ if(EXISTS "${PDO_GEN_DIR}/recomp_dispatch.c")
 else()
     message(STATUS "Orta Recomp: no generated code in ${PDO_GEN_DIR}; "
                    "building the launcher only (run tools/recomp.py first)")
+    # The launcher and F1 menu, without the game behind them: main.c runs the
+    # picker through overlay.c, which leaves out what it reaches in the game.
+    target_sources(OrtaRecomp PRIVATE src/gfx/overlay.c)
+    target_compile_definitions(OrtaRecomp PRIVATE PDO_LAUNCHER_ONLY=1)
 endif()

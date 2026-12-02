@@ -7,6 +7,8 @@
 - **Linux, Steam Deck and Android:** a game folder whose files are in
   capitals (DEFAULT.XBE, as some extraction tools write it) was turned away
   by the launcher.
+- **Building from source:** the launcher-only build (before
+  `tools/recomp.py` has made the generated code) links again.
 
 ## v0.1.16 (beta)
 
