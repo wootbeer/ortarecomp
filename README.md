@@ -90,7 +90,7 @@ to use your user folder instead.
   lists them all.
 - Needs a 64-bit PC with a Vulkan graphics driver: Windows 10/11, or
   Linux / Steam Deck; or Android 11+ (preview, below). No Visual C++
-  runtime needed on Windows. Linux needs glibc 2.34 or newer (Steam Deck,
+  runtime needed on Windows. Linux needs glibc 2.35 or newer (Steam Deck,
   Ubuntu 22.04 and newer are fine).
 
 ## Frame Generation
@@ -138,7 +138,9 @@ Nothing from Lossless Scaling is in this repository or a release.
 Every run writes `ortarecomp.log` to the data folder (the app's folder
 when portable, the default; otherwise `%APPDATA%\OrtaRecomp\OrtaRecomp` on
 Windows, `~/.local/share/OrtaRecomp/OrtaRecomp` on Linux and Steam Deck); the
-run before is kept as `ortarecomp-previous.log`. After a crash or a freeze,
+run before is kept as `ortarecomp-previous.log`. `xbox_kernel.log` is
+written next to it. `--data-dir DIR` and `--log-dir DIR` put the data and
+the logs somewhere else for that run. After a crash or a freeze,
 attach that log (the previous one if you have started the game again) to
 your report in the GitHub Issues section, with what you were doing.
 

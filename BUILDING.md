@@ -113,6 +113,9 @@ OrtaRecomp --boot --program pd1
 OrtaRecomp --log FILE       write the log straight into FILE (on Windows,
                             use this instead of piping through PowerShell,
                             which can stall the game)
+OrtaRecomp --data-dir DIR   keep settings, saves, caches and imported game
+                            files in DIR for this run (--save-dir is the same)
+OrtaRecomp --log-dir DIR    write ortarecomp.log and xbox_kernel.log in DIR
 ```
 
 ## 6. Package a release

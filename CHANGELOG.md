@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.1.17 (beta)
+
+### Added
+
+- **`--data-dir DIR` (or `--save-dir`) and `--log-dir DIR`:** keep the
+  settings, saves and caches, or the logs, in another folder for that run.
+
+### Fixed
+
+- `xbox_kernel.log` is written next to `ortarecomp.log` (the data folder),
+  no longer in the folder the game was started from.
+- **Linux, Steam Deck and Android:** a game folder whose files are in
+  capitals (DEFAULT.XBE, as some extraction tools write it) was turned away
+  by the launcher.
+- **Building from source:** the launcher-only build (before
+  `tools/recomp.py` has made the generated code) links again.
+
 ## v0.1.16 (beta)
 
 ### Added

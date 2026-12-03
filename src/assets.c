@@ -22,6 +22,18 @@ static void join(char *out, size_t len, const char *dir, const char *name)
     snprintf(out, len, "%s%s%s", dir, sep ? "" : "/", name);
 }
 
+/* dir/name, with name as it is spelt in dir in any case: DEFAULT.XBE, as
+ * some extraction tools write it, off Windows too (start_guest in main.c
+ * and the kernel layer find files in any case already). */
+static void join_any_case(char *out, size_t len, const char *dir, const char *name)
+{
+    int n = 0;
+    char **found = SDL_GlobDirectory(dir, name, SDL_GLOB_CASEINSENSITIVE, &n);
+
+    join(out, len, dir, found && n > 0 ? found[0] : name);
+    SDL_free(found);
+}
+
 /* Orta reads its files from the disc root (D:\name), not from a Media
  * folder, so all we can ask of a game folder is that it holds more than
  * default.xbe. */
@@ -46,7 +58,7 @@ bool pdo_assets_check_dir(const char *dir, pdo_game_check *check, char *err, siz
     memset(check, 0, sizeof *check);
     check->verdict = PDO_XBE_INVALID;
 
-    join(path, sizeof path, dir, "default.xbe");
+    join_any_case(path, sizeof path, dir, "default.xbe");
     data = SDL_LoadFile(path, &size);
     if (!data) {
         snprintf(err, err_len, "No default.xbe in %s", dir);

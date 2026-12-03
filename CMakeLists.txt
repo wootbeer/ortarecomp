@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(OrtaRecomp VERSION 0.1.16 LANGUAGES C CXX)
+project(OrtaRecomp VERSION 0.1.17 LANGUAGES C CXX)
 
 # Orta Recomp: a static recompilation of Panzer Dragoon Orta (Xbox).
 #
@@ -374,4 +374,8 @@ if(EXISTS "${PDO_GEN_DIR}/recomp_dispatch.c")
 else()
     message(STATUS "Orta Recomp: no generated code in ${PDO_GEN_DIR}; "
                    "building the launcher only (run tools/recomp.py first)")
+    # The launcher and F1 menu, without the game behind them: main.c runs the
+    # picker through overlay.c, which leaves out what it reaches in the game.
+    target_sources(OrtaRecomp PRIVATE src/gfx/overlay.c)
+    target_compile_definitions(OrtaRecomp PRIVATE PDO_LAUNCHER_ONLY=1)
 endif()
