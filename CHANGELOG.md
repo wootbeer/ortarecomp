@@ -11,7 +11,6 @@
 
 - `xbox_kernel.log` is written next to `ortarecomp.log` (the data folder),
   no longer in the folder the game was started from.
-
 - **Linux, Steam Deck and Android:** a game folder whose files are in
   capitals (DEFAULT.XBE, as some extraction tools write it) was turned away
   by the launcher.
