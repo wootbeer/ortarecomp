@@ -279,7 +279,7 @@ typedef struct frame_data {
     bool on_gpu;
 } frame_data;
 
-static frame_data pool[6];   /* recording, handed over, being paired, and the two drawn */
+static frame_data pool[7];   /* recording, handed over, taken (held_new), being paired, and the two drawn */
 /* F: the frame being recorded (rec_F) -- one for all the game's threads,
  * which take turns under the guest CPU lock: kept per thread, a second
  * game thread that draws went on with a slot of its own from long before,
@@ -309,6 +309,8 @@ void pdo_gfx_take_frame_counts(uint32_t *drawn, uint32_t *dropped)
 static frame_data *held_cur;        /* the main thread's newest */
 static frame_data *held_prev;       /* and the one before it */
 static frame_data *held_next;       /* the newest, being paired with held_cur (pair_main) */
+static frame_data *held_new;        /* taken from ready, not yet in a slot above: the main thread
+                                     * may wait for the pairing before it gets one */
 static bool game_done;              /* the game thread has ended */
 static int init_w, init_h, init_state;  /* pdo_gfx_init asked of the main thread:
                                          * 1 asked, 2 done, 3 failed */
@@ -6874,7 +6876,7 @@ static frame_data *free_frame(void)
 {
     for (int i = 0; i < (int)SDL_arraysize(pool); i++)
         if (&pool[i] != F && &pool[i] != ready && &pool[i] != held_cur && &pool[i] != held_prev
-            && &pool[i] != held_next)
+            && &pool[i] != held_next && &pool[i] != held_new)
             return &pool[i];
     return NULL;
 }
@@ -7451,8 +7453,13 @@ void pdo_gfx_main_loop(void)
             return;
         }
         f = ready && !skip_odd_frame(ready, cap30) ? ready : NULL;
-        if (f)
+        if (f) {
             ready = NULL;
+            /* Held from here: while this thread waits for the pairing below,
+             * a frame handed over meanwhile must not get f from free_frame
+             * and record into it. */
+            held_new = f;
+        }
         win_games += f != NULL;
         SDL_UnlockMutex(q_lock);
 
@@ -7467,6 +7474,7 @@ void pdo_gfx_main_loop(void)
         }
         async = f && interp && cur && !shot_frame(f) && !(f->frame >= capture_frame && f->frame < capture_frame + capture_seq);
         SDL_LockMutex(q_lock);
+        held_new = NULL;
         if (f && async) {
             held_next = f;
         } else if (f) {

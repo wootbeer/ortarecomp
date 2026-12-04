@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A rare crash after long, busy play with frame interpolation on.
+
 ## v0.1.17 (beta)
 
 ### Added
