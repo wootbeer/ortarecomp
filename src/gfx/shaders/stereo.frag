@@ -17,14 +17,16 @@
 // picture's middle), w reversed depth (1); st1: x and y the depth terms
 // (z_ndc = x + y / w, w the distance), z the scene snapshot is there (1),
 // w a texel's width; st2: where the view is on the screen (x0 y0 x1 y1, of
-// the frame), to read its depth there.
+// the frame), st3: the part of its target it is drawn in (x0 y0 x1 y1), to
+// read its depth there. Mode + 10 (PDO_STEREO_DEBUG): what is flat in
+// magenta, the rest by its depth (near dark, far light).
 layout(location = 0) in vec2 v_uv;
 layout(location = 0) out vec4 out_color;
 layout(set = 2, binding = 0) uniform sampler2D src;
 layout(set = 2, binding = 1) uniform sampler2D depth_tex;
 layout(set = 2, binding = 2) uniform sampler2D final_tex;
 layout(set = 2, binding = 3) uniform sampler2D scene_tex;
-layout(set = 3, binding = 0) uniform Stereo { vec4 st0; vec4 st1; vec4 st2; };
+layout(set = 3, binding = 0) uniform Stereo { vec4 st0; vec4 st1; vec4 st2; vec4 st3; };
 
 float view_z(float d)
 {
@@ -55,7 +57,7 @@ float shift_at(vec2 uv)
     vec2 duv = (uv - st2.xy) / max(st2.zw - st2.xy, vec2(1e-4));
     if (any(lessThan(duv, vec2(0.0))) || any(greaterThan(duv, vec2(1.0))))
         return st0.y;               // outside the view (bars): as far as can be
-    float d = texture(depth_tex, duv).r;
+    float d = texture(depth_tex, mix(st3.xy, st3.zw, duv)).r;
     if (far_at(d))
         return st0.y;               // nothing there: as far as can be
     float z = max(view_z(d), 1e-4);
@@ -85,7 +87,7 @@ void main()
     float zf = 0.0, n = 0.0;
     for (int gy = -2; gy <= 2; gy++)
         for (int gx = -2; gx <= 2; gx++) {
-            float d = texture(depth_tex, vec2(0.5, 0.55) + vec2(float(gx), float(gy)) * 0.05).r;
+            float d = texture(depth_tex, mix(st3.xy, st3.zw, vec2(0.5, 0.55) + vec2(float(gx), float(gy)) * 0.05)).r;
             if (!far_at(d)) {
                 zf += view_z(d);
                 n += 1.0;
@@ -94,6 +96,13 @@ void main()
     conv_z = n > 0.0 ? zf / n * st0.z : 1e9;
 
     int mode = int(st0.x + 0.5);
+    if (mode >= 10) {   // PDO_STEREO_DEBUG
+        if (flat_at(v_uv))
+            out_color = vec4(1.0, 0.0, 1.0, 1.0);
+        else
+            out_color = vec4(vec3(clamp((shift_at(v_uv) / max(st0.y, 1e-6) + 0.6) / 1.6, 0.0, 1.0)), 1.0);
+        return;
+    }
     if (mode == 3) {
         vec3 l = eye(v_uv, -1.0), r = eye(v_uv, 1.0);
         // Dubois's red/cyan matrices

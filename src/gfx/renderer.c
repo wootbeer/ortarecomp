@@ -4267,6 +4267,10 @@ static void push_consts(SDL_GPUCommandBuffer *cmd, const command *c, float t)
 static SDL_GPUTexture *stereo_depth_tex;    /* the view's depth this frame (a target's, or the frame's) */
 static SDL_GPUTexture *stereo_view_color;   /* the target the view is drawn in (NULL: the frame itself) */
 static float stereo_rect[4];                /* where the view is on the screen, of the frame: x0 y0 x1 y1 */
+static float stereo_vrect[4];               /* and where in its target: the view's viewport, of the target
+                                             * (Orta's: 512x360 at 0,12 of 512x384), x0 y0 x1 y1 */
+static struct { uint32_t at, paste, n, after, full, full_flat; } stereo_seen;  /* this frame's, for the log */
+static int stereo_debug = -1;               /* PDO_STEREO_DEBUG=1: what is flat (magenta) and the depth */
 static SDL_SpinLock stereo_lock;
 static float stereo_terms[2];
 static bool stereo_have_terms;
@@ -4287,7 +4291,7 @@ static int stereo_mode(void)
 {
     int m = pdo_settings_get()->stereo;
 
-    if (m <= PDO_STEREO_OFF || m >= PDO_STEREO_COUNT || stereo_failed || shown_movie)
+    if (m <= PDO_STEREO_OFF || m >= PDO_STEREO_COUNT || stereo_failed)
         return 0;
     if (!frame_depth_sampled) {
         static bool told;
@@ -4469,7 +4473,7 @@ static void stereo_pass(SDL_GPUCommandBuffer *cmd, int mode)
     SDL_GPUColorTargetInfo ct;
     SDL_GPUTextureSamplerBinding tsb[4];
     SDL_GPURenderPass *pass;
-    float u[12], terms[2];
+    float u[16], terms[2];
     bool have;
 
     if (!stereo_textures() || !output)
@@ -4507,7 +4511,12 @@ static void stereo_pass(SDL_GPUCommandBuffer *cmd, int mode)
     }
     copy_whole(cmd, output, stereo_src);
 
-    u[0] = (float)mode;
+    if (stereo_debug < 0) {
+        stereo_debug = SDL_getenv("PDO_STEREO_DEBUG") && SDL_atoi(SDL_getenv("PDO_STEREO_DEBUG")) != 0;
+        if (stereo_debug)
+            SDL_Log("gfx: PDO_STEREO_DEBUG: 3D shows what is flat (magenta) and the depth (near dark, far light)");
+    }
+    u[0] = (float)mode + (stereo_debug ? 10.0f : 0.0f);
     u[1] = seps[SDL_clamp(st->stereo_depth, 0, 4)] * (mode == PDO_STEREO_ANAGLYPH ? 0.6f : 1.0f);
     u[2] = convs[SDL_clamp(st->stereo_pop, 0, 2)];
     u[3] = depth_rev ? 1.0f : 0.0f;
@@ -4516,6 +4525,7 @@ static void stereo_pass(SDL_GPUCommandBuffer *cmd, int mode)
     u[6] = scene_snapped ? 1.0f : 0.0f;
     u[7] = 1.0f / (float)stereo_w;
     memcpy(&u[8], stereo_rect, sizeof stereo_rect);
+    memcpy(&u[12], stereo_vrect, sizeof stereo_vrect);
     SDL_zero(ct);
     ct.texture = output;
     ct.load_op = SDL_GPU_LOADOP_DONT_CARE;
@@ -4570,6 +4580,9 @@ static void replay(SDL_GPUCommandBuffer *cmd)
     stereo_view_color = NULL;
     stereo_rect[0] = stereo_rect[1] = 0.0f;
     stereo_rect[2] = stereo_rect[3] = 1.0f;
+    memcpy(stereo_vrect, stereo_rect, sizeof stereo_vrect);
+    SDL_zero(stereo_seen);
+    stereo_seen.paste = UINT32_MAX;
     if (stereo_mode())
         stereo_at = stereo_find_view(&stereo_on_frame);
     for (uint32_t i = 0; i < F->ncmds; i++) {
@@ -4587,8 +4600,17 @@ static void replay(SDL_GPUCommandBuffer *cmd)
                 stereo_snap_scene(cmd);
             } else if (cur_target && !cur_target->depth_only && cur_target->color) {
                 /* the view's target: copied once it is stretched over the screen (below) */
+                const float *v = F->cmds[i - 1].draw.viewport;
                 stereo_view_color = cur_target->color;
                 stereo_depth_tex = cur_target->depth;
+                /* the part of the target its last 3D draw drew in: the
+                 * paste stretches that part over the screen */
+                if (cur_target->w && cur_target->h && v[2] > 8.0f && v[3] > 8.0f) {
+                    stereo_vrect[0] = SDL_clamp(v[0] / (float)cur_target->w, 0.0f, 1.0f);
+                    stereo_vrect[1] = SDL_clamp(v[1] / (float)cur_target->h, 0.0f, 1.0f);
+                    stereo_vrect[2] = SDL_clamp((v[0] + v[2]) / (float)cur_target->w, 0.0f, 1.0f);
+                    stereo_vrect[3] = SDL_clamp((v[1] + v[3]) / (float)cur_target->h, 0.0f, 1.0f);
+                }
             }
         }
         command *c = &F->cmds[i];
@@ -4933,6 +4955,15 @@ static void replay(SDL_GPUCommandBuffer *cmd)
             SDL_DrawGPUIndexedPrimitives(pass, c->index_count, 1, c->first_index, -(Sint32)c->vbase, 0);
             prof_draws++;
         }
+        if (scene_snapped && !cur_target) {     /* for the log: what is drawn over the view */
+            float r[4];
+            stereo_seen.after++;
+            if (screen_rect(F, c, r) && r[0] <= 0.02f * (float)frame_w && r[2] >= 0.98f * (float)frame_w &&
+                r[1] <= 0.02f * (float)frame_h && r[3] >= 0.98f * (float)frame_h) {
+                stereo_seen.full++;
+                stereo_seen.full_flat += flash;
+            }
+        }
         if (stereo_view_color && !scene_snapped && !cur_target &&
             (tex[0] == stereo_view_color || tex[1] == stereo_view_color ||
              tex[2] == stereo_view_color || tex[3] == stereo_view_color)) {
@@ -4942,6 +4973,7 @@ static void replay(SDL_GPUCommandBuffer *cmd)
             SDL_EndGPURenderPass(pass);
             pass = NULL;
             stereo_snap_scene(cmd);
+            stereo_seen.paste = i;
             if (screen_rect(F, c, r) && r[2] - r[0] > 8.0f && r[3] - r[1] > 8.0f) {
                 stereo_rect[0] = SDL_clamp(r[0] / (float)frame_w, 0.0f, 1.0f);
                 stereo_rect[1] = SDL_clamp(r[1] / (float)frame_h, 0.0f, 1.0f);
@@ -4951,8 +4983,10 @@ static void replay(SDL_GPUCommandBuffer *cmd)
             {
                 static bool told;
                 if (!told)
-                    SDL_Log("gfx: 3D: the view is drawn in a target and stretched over the screen at "
-                            "%.3f,%.3f to %.3f,%.3f", (double)stereo_rect[0], (double)stereo_rect[1],
+                    SDL_Log("gfx: 3D: the view is drawn in a target (%.3f,%.3f to %.3f,%.3f of it) and stretched "
+                            "over the screen at %.3f,%.3f to %.3f,%.3f", (double)stereo_vrect[0],
+                            (double)stereo_vrect[1], (double)stereo_vrect[2], (double)stereo_vrect[3],
+                            (double)stereo_rect[0], (double)stereo_rect[1],
                             (double)stereo_rect[2], (double)stereo_rect[3]);
                 told = true;
             }
@@ -4993,6 +5027,23 @@ static void replay(SDL_GPUCommandBuffer *cmd)
         bloom_pass(cmd, bloom);
     if (stereo_at == F->ncmds && replay_limit >= F->ncmds && stereo_on_frame)
         stereo_snap_scene(cmd);
+    if (stereo_at != UINT32_MAX) {   /* every 10 s, what 3D found in the frame */
+        static Uint64 last;
+        if (SDL_GetTicks() >= last + 10000) {
+            last = SDL_GetTicks();
+            if (stereo_on_frame)
+                SDL_Log("gfx: 3D: the view on the screen itself, its 3D draws end at command %u of %u%s",
+                        stereo_at, F->ncmds, scene_snapped ? "" : "; not copied: all flat");
+            else if (stereo_seen.paste != UINT32_MAX)
+                SDL_Log("gfx: 3D: the view in a target, its 3D draws end at command %u of %u, pasted at %u; "
+                        "after it %u draws on the screen, %u of them over all of it (%u drawn into the copy too)",
+                        stereo_at, F->ncmds, stereo_seen.paste, stereo_seen.after, stereo_seen.full,
+                        stereo_seen.full_flat);
+            else
+                SDL_Log("gfx: 3D: the view in a target, its 3D draws end at command %u of %u, but no draw "
+                        "pastes it on the screen: all flat", stereo_at, F->ncmds);
+        }
+    }
     prof_cmd_out = cmd;
 }
 
@@ -7446,6 +7497,8 @@ static void draw_frame_main(frame_data *f, frame_data *prev, float t)
     P = prev;
     blend = t;
     shown_movie = movie_only(f, shown_movie_rect, shown_cap_rect, &shown_cap);
+    if (pdo_settings_get()->stereo != PDO_STEREO_OFF)
+        shown_movie = false;    /* 3D: a movie as the game frames it, flat in each eye (stereo_pass) */
     if (f->gamma_new) {
         memcpy(gamma_rgba, f->gamma, sizeof gamma_rgba);
         gamma_dirty = true;
