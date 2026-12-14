@@ -127,6 +127,15 @@ static SDL_GPUSampler *nearest;
 static uint8_t gamma_rgba[256 * 4];
 static bool gamma_dirty = true;
 
+/* Stereoscopic 3D (stereo_pass). frame_depth_sampled: the depth format can
+ * be sampled too; stereo_targets: the targets are made so (3D is on, and
+ * then without anti-aliasing: the depth must be read, one sample). */
+static SDL_GPUGraphicsPipeline *stereo_pipeline;
+static SDL_GPUShader *stereo_fs;
+static SDL_GPUTexture *scene_snap, *stereo_src;
+static Uint32 stereo_w, stereo_h;
+static bool stereo_failed, scene_snapped, frame_depth_sampled, stereo_targets;
+
 static const char *shot_dir;
 static int shot_every = 1;
 
@@ -1997,7 +2006,7 @@ static bool make_target_as(Uint32 w, Uint32 h, SDL_GPUTexture **color, SDL_GPUTe
     }
     ti.format = depth_format;
     ti.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
-    if (depth_only)
+    if (depth_only || (n == 1 && stereo_targets))
         ti.usage |= SDL_GPU_TEXTUREUSAGE_SAMPLER;
     ti.sample_count = n > 1 ? sample_count : SDL_GPU_SAMPLECOUNT_1;
     *depth = SDL_CreateGPUTexture(dev, &ti);
@@ -2496,6 +2505,10 @@ static void choose_quality(void)
     const pdo_settings *st = pdo_settings_get();
     int want = st->msaa >= 8 ? 3 : st->msaa >= 4 ? 2 : st->msaa >= 2 ? 1 : 0;
 
+    /* 3D reads the frame's depth: one sample, and a depth that can be read */
+    stereo_targets = st->stereo != PDO_STEREO_OFF && frame_depth_sampled && !stereo_failed;
+    if (stereo_targets)
+        want = 0;
     while (want > 0 && !(SDL_GPUTextureSupportsSampleCount(dev, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, counts[want])
                          && SDL_GPUTextureSupportsSampleCount(dev, depth_format, counts[want])))
         want--;
@@ -2587,9 +2600,11 @@ static void apply_quality(void)
     float old_scale = rscale;
     int old_samples = nsamples;
     bool old_shadow = shadow_native;
+    bool old_stereo = stereo_targets;
 
     choose_quality();
-    if (rscale == old_scale && nsamples == old_samples && shadow_native == old_shadow)
+    if (rscale == old_scale && nsamples == old_samples && shadow_native == old_shadow &&
+        stereo_targets == old_stereo)
         return;
     SDL_WaitForGPUIdle(dev);
     for (int i = 0; i < npipelines; i++)
@@ -3030,6 +3045,9 @@ static bool init_here(int width, int height)
                                                   : SDL_GPU_TEXTUREFORMAT_D24_UNORM_S8_UINT;
         if (depth_rev && !d32)
             depth_rev = false;      /* no float depth: reversing gains nothing */
+        frame_depth_sampled = SDL_GPUTextureSupportsFormat(dev, depth_format, SDL_GPU_TEXTURETYPE_2D,
+                                                           SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET |
+                                                           SDL_GPU_TEXTUREUSAGE_SAMPLER);
         SDL_Log("gfx: depth %s, %s", depth_format == SDL_GPU_TEXTUREFORMAT_D32_FLOAT_S8_UINT ? "32-bit float" : "24-bit",
                 depth_rev ? "reversed" : "as the game writes it");
     }
@@ -4235,12 +4253,299 @@ static void push_consts(SDL_GPUCommandBuffer *cmd, const command *c, float t)
     consts_p = prev >= 0 ? P : NULL;
 }
 
+/* ── Stereoscopic 3D (shaders/stereo.frag) ────────────────────────────────
+ * Each eye's picture made from the finished picture and the frame's depth,
+ * so the game draws once (from Concept of Love). Needs the depth sampled
+ * (anti-aliasing is off while it is on: choose_quality) and the frame right
+ * after the 3D view is on it (scene_snap, copied in replay) to keep the HUD
+ * flat. Orta draws its 3D view into a target of its own (512x384) and
+ * stretches that over the screen: the view's depth is that target's, and
+ * the frame is copied right after the stretch; where the stretch lies on
+ * the screen (stereo_rect) maps one onto the other. The depth terms come
+ * from the game's 3D draws (d3d_hle.c): its projection, or two of a vertex
+ * program's vertices. */
+static SDL_GPUTexture *stereo_depth_tex;    /* the view's depth this frame (a target's, or the frame's) */
+static SDL_GPUTexture *stereo_view_color;   /* the target the view is drawn in (NULL: the frame itself) */
+static float stereo_rect[4];                /* where the view is on the screen, of the frame: x0 y0 x1 y1 */
+static SDL_SpinLock stereo_lock;
+static float stereo_terms[2];
+static bool stereo_have_terms;
+
+void pdo_gfx_stereo_terms(float a, float b)
+{
+    if (!(b < 0.0f) || !(a > 0.5f && a < 2.0f))     /* not a perspective view's (nearer is lower) */
+        return;
+    SDL_LockSpinlock(&stereo_lock);
+    stereo_terms[0] = a;
+    stereo_terms[1] = b;
+    stereo_have_terms = true;
+    SDL_UnlockSpinlock(&stereo_lock);
+}
+
+/* The mode this frame: 0 off (or it cannot be done). */
+static int stereo_mode(void)
+{
+    int m = pdo_settings_get()->stereo;
+
+    if (m <= PDO_STEREO_OFF || m >= PDO_STEREO_COUNT || stereo_failed || shown_movie)
+        return 0;
+    if (!frame_depth_sampled) {
+        static bool told;
+        if (!told)
+            SDL_Log("gfx: no 3D: the frame's depth cannot be read on this GPU");
+        told = true;
+        return 0;
+    }
+    if (!stereo_targets || nsamples != 1)   /* until the targets are made again for it */
+        return 0;
+    return m;
+}
+
+static bool stereo_textures(void)
+{
+    SDL_GPUTextureCreateInfo ti;
+    Uint32 w = (Uint32)sc(frame_w), h = (Uint32)sc(frame_h);
+
+    if (scene_snap && stereo_src && stereo_w == w && stereo_h == h)
+        return true;
+    SDL_ReleaseGPUTexture(dev, scene_snap);
+    SDL_ReleaseGPUTexture(dev, stereo_src);
+    SDL_zero(ti);
+    ti.type = SDL_GPU_TEXTURETYPE_2D;
+    ti.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    ti.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    ti.width = w;
+    ti.height = h;
+    ti.layer_count_or_depth = 1;
+    ti.num_levels = 1;
+    stereo_src = SDL_CreateGPUTexture(dev, &ti);
+    ti.usage |= SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;    /* overlays drawn into it (flash_overlay) */
+    scene_snap = SDL_CreateGPUTexture(dev, &ti);
+    stereo_w = w;
+    stereo_h = h;
+    if (!scene_snap || !stereo_src) {
+        SDL_Log("gfx: no 3D: cannot make its textures (%s)", SDL_GetError());
+        stereo_failed = true;
+        return false;
+    }
+    return true;
+}
+
+static void copy_whole(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *from, SDL_GPUTexture *to)
+{
+    SDL_GPUTextureLocation a, b;
+    SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(cmd);
+
+    SDL_zero(a);
+    SDL_zero(b);
+    a.texture = from;
+    b.texture = to;
+    SDL_CopyGPUTextureToTexture(copy, &a, &b, stereo_w, stereo_h, 1, false);
+    SDL_EndGPUCopyPass(copy);
+}
+
+/* In replay, after the frame's last 3D draw (and its bloom), the frame as it
+ * is then: what differs from it at the end was drawn over the view. */
+static void stereo_snap_scene(SDL_GPUCommandBuffer *cmd)
+{
+    if (cur_target || !frame_color || frame_ms || !stereo_textures())
+        return;
+    copy_whole(cmd, frame_color, scene_snap);
+    scene_snapped = true;
+}
+
+/* Before replay: which target the 3D view is drawn in (the one with the
+ * most 3D draws, not a shadow map; the frame itself counts too), and the
+ * command after its last 3D draw there. Keyed by the target's surfaces, as
+ * CMD_TARGET gives them. */
+static uint32_t stereo_find_view(bool *on_frame)
+{
+    struct { uint32_t data, format, zdata, n, last; } k[8];
+    int nk = 1, cur = 0, best = 0;
+
+    SDL_zeroa(k);       /* k[0]: the frame */
+    for (uint32_t i = 0; i < F->ncmds; i++) {
+        const command *c = &F->cmds[i];
+        if (c->kind == CMD_TARGET) {
+            uint32_t d = c->surf.data, f = c->surf.format_word, z = c->surf2.data;
+            if (!d && f) {
+                cur = -1;       /* depth only: a shadow map */
+                continue;
+            }
+            if (!d)
+                z = 0;
+            for (cur = 0; cur < nk; cur++)
+                if (k[cur].data == d && (d || k[cur].format == f) && k[cur].zdata == z)
+                    break;
+            if (cur == nk) {
+                if (nk == (int)SDL_arraysize(k)) {
+                    cur = -1;
+                    continue;
+                }
+                k[nk].data = d;
+                k[nk].format = f;
+                k[nk].zdata = z;
+                nk++;
+            }
+        } else if (c->kind == CMD_DRAW && cur >= 0 && is_3d(F, c)) {
+            k[cur].n++;
+            k[cur].last = i + 1;
+        }
+    }
+    for (int j = 1; j < nk; j++)
+        if (k[j].n > k[best].n)
+            best = j;
+    *on_frame = best == 0;
+    return k[best].n ? k[best].last : UINT32_MAX;
+}
+
+/* A full-screen overlay drawn over the finished view: a fade, a flash, a
+ * tint. 3D compares the frame with scene_snap to keep what was drawn after
+ * the view flat (the HUD); one of these changed every pixel it covered,
+ * and the whole picture went flat while it was there. Drawn into
+ * scene_snap as well, the view under it matches again. Only flat
+ * (screen-space) draws, untextured (a uniform colour: a picture over the
+ * screen stays flat, as the HUD), covering the whole frame, and writing
+ * neither depth nor stencil (drawn twice, the second would test what the
+ * first wrote). */
+#define GL_KEEP_OP 0x1E00
+static bool flash_overlay(const frame_data *f, const command *c, SDL_GPUTexture *const tex[4])
+{
+    const pdo_pipeline_state *ps = &c->draw.ps;
+    const float *vp = c->draw.viewport;
+    float r[4];
+
+    if (c->kind != CMD_DRAW || c->vsh)
+        return false;
+    for (int s = 0; s < 4; s++)
+        if (tex[s] != white)
+            return false;
+    if ((c->draw.ff.ps_final[2] & 0xFF) != 0)
+        return false;
+    if (ps->z_enable && ps->z_write)
+        return false;
+    if (ps->stencil_enable && ps->stencil_write_mask &&
+        (ps->stencil_fail != GL_KEEP_OP || ps->stencil_zfail != GL_KEEP_OP || ps->stencil_pass != GL_KEEP_OP))
+        return false;
+    if (vp[0] > 0.02f * (float)frame_w || vp[1] > 0.02f * (float)frame_h ||
+        vp[2] < 0.98f * (float)frame_w || vp[3] < 0.98f * (float)frame_h)
+        return false;
+    if (!screen_rect(f, c, r))      /* also: not 3D */
+        return false;
+    return r[0] <= 0.02f * (float)frame_w && r[2] >= 0.98f * (float)frame_w &&
+           r[1] <= 0.02f * (float)frame_h && r[3] >= 0.98f * (float)frame_h;
+}
+
+/* A pass drawing into scene_snap, with the frame's depth and stencil (as
+ * the overlay was drawn with them). */
+static SDL_GPURenderPass *begin_snap_pass(SDL_GPUCommandBuffer *cmd)
+{
+    SDL_GPUColorTargetInfo ct;
+    SDL_GPUDepthStencilTargetInfo dt;
+
+    consts_pushed = false;
+    rec.p = NULL;
+    rec.gpu = -1;
+    rec.vp_set = rec.tsb_set = rec.ff_set = false;
+    SDL_zero(ct);
+    ct.texture = scene_snap;
+    ct.load_op = SDL_GPU_LOADOP_LOAD;
+    ct.store_op = SDL_GPU_STOREOP_STORE;
+    SDL_zero(dt);
+    dt.texture = frame_depth;
+    dt.load_op = SDL_GPU_LOADOP_LOAD;
+    dt.store_op = SDL_GPU_STOREOP_STORE;
+    dt.stencil_load_op = SDL_GPU_LOADOP_LOAD;
+    dt.stencil_store_op = SDL_GPU_STOREOP_STORE;
+    return SDL_BeginGPURenderPass(cmd, &ct, 1, &dt);
+}
+
+/* output -> stereo_src -> (the eyes) -> output. */
+static void stereo_pass(SDL_GPUCommandBuffer *cmd, int mode)
+{
+    static const float seps[5] = { 0.008f, 0.014f, 0.02f, 0.027f, 0.035f };
+    static const float convs[3] = { 0.5f, 1.0f, 2.0f };
+    const pdo_settings *st = pdo_settings_get();
+    SDL_GPUColorTargetInfo ct;
+    SDL_GPUTextureSamplerBinding tsb[4];
+    SDL_GPURenderPass *pass;
+    float u[12], terms[2];
+    bool have;
+
+    if (!stereo_textures() || !output)
+        return;
+    if (!stereo_pipeline) {
+        SDL_GPUColorTargetDescription cd;
+        SDL_GPUGraphicsPipelineCreateInfo pi;
+
+        stereo_fs = make_shader(stereo_frag_spv, sizeof stereo_frag_spv, SDL_GPU_SHADERSTAGE_FRAGMENT, 4, 1);
+        SDL_zero(cd);
+        cd.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+        SDL_zero(pi);
+        pi.vertex_shader = screen_vs;
+        pi.fragment_shader = stereo_fs;
+        pi.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+        pi.target_info.color_target_descriptions = &cd;
+        pi.target_info.num_color_targets = 1;
+        stereo_pipeline = screen_vs && stereo_fs ? create_pipeline(&pi) : NULL;
+        if (!stereo_pipeline) {
+            SDL_Log("gfx: no 3D (%s)", SDL_GetError());
+            stereo_failed = true;
+            return;
+        }
+        SDL_Log("gfx: 3D on (%s)", mode == PDO_STEREO_SBS ? "side by side"
+                : mode == PDO_STEREO_VR ? "side by side, VR" : "red/cyan");
+    }
+    SDL_LockSpinlock(&stereo_lock);
+    have = stereo_have_terms;
+    terms[0] = stereo_terms[0];
+    terms[1] = stereo_terms[1];
+    SDL_UnlockSpinlock(&stereo_lock);
+    if (!have) {        /* none seen yet: as a near plane at 1, far at 10000 */
+        terms[0] = 10000.0f / 9999.0f;
+        terms[1] = -10000.0f / 9999.0f;
+    }
+    copy_whole(cmd, output, stereo_src);
+
+    u[0] = (float)mode;
+    u[1] = seps[SDL_clamp(st->stereo_depth, 0, 4)] * (mode == PDO_STEREO_ANAGLYPH ? 0.6f : 1.0f);
+    u[2] = convs[SDL_clamp(st->stereo_pop, 0, 2)];
+    u[3] = depth_rev ? 1.0f : 0.0f;
+    u[4] = terms[0];
+    u[5] = terms[1];
+    u[6] = scene_snapped ? 1.0f : 0.0f;
+    u[7] = 1.0f / (float)stereo_w;
+    memcpy(&u[8], stereo_rect, sizeof stereo_rect);
+    SDL_zero(ct);
+    ct.texture = output;
+    ct.load_op = SDL_GPU_LOADOP_DONT_CARE;
+    ct.store_op = SDL_GPU_STOREOP_STORE;
+    pass = SDL_BeginGPURenderPass(cmd, &ct, 1, NULL);
+    if (!pass)
+        return;
+    SDL_BindGPUGraphicsPipeline(pass, stereo_pipeline);
+    tsb[0].texture = stereo_src;
+    tsb[0].sampler = linear;
+    tsb[1].texture = scene_snapped && stereo_depth_tex ? stereo_depth_tex : frame_depth;
+    tsb[1].sampler = nearest;
+    tsb[2].texture = frame_color;
+    tsb[2].sampler = nearest;
+    tsb[3].texture = scene_snap;
+    tsb[3].sampler = nearest;
+    SDL_BindGPUFragmentSamplers(pass, 0, tsb, 4);
+    SDL_PushGPUFragmentUniformData(cmd, 0, u, sizeof u);
+    SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+    SDL_EndGPURenderPass(pass);
+}
+
 static void replay(SDL_GPUCommandBuffer *cmd)
 {
     Uint64 rt0 = 0, rt1 = 0;
     SDL_GPURenderPass *pass = NULL;
     int bloom = pdo_settings_get()->bloom;
     uint32_t bloom_at = UINT32_MAX;     /* the command after the frame's last 3D draw */
+    uint32_t stereo_at = UINT32_MAX;    /* 3D: after the view's last 3D draw (after bloom) */
+    bool stereo_on_frame = true;        /* the view is drawn on the frame itself, not in a target */
     int once = interp_once();
 
     upload_frame(cmd);
@@ -4260,12 +4565,31 @@ static void replay(SDL_GPUCommandBuffer *cmd)
                 bloom_at = i + 1;
                 break;
             }
+    scene_snapped = false;
+    stereo_depth_tex = frame_depth;
+    stereo_view_color = NULL;
+    stereo_rect[0] = stereo_rect[1] = 0.0f;
+    stereo_rect[2] = stereo_rect[3] = 1.0f;
+    if (stereo_mode())
+        stereo_at = stereo_find_view(&stereo_on_frame);
     for (uint32_t i = 0; i < F->ncmds; i++) {
         if (i == bloom_at && i < replay_limit) {
             if (pass)
                 SDL_EndGPURenderPass(pass);
             pass = NULL;
             bloom_pass(cmd, bloom);
+        }
+        if (i == stereo_at && i < replay_limit) {
+            if (stereo_on_frame) {
+                if (pass)
+                    SDL_EndGPURenderPass(pass);
+                pass = NULL;
+                stereo_snap_scene(cmd);
+            } else if (cur_target && !cur_target->depth_only && cur_target->color) {
+                /* the view's target: copied once it is stretched over the screen (below) */
+                stereo_view_color = cur_target->color;
+                stereo_depth_tex = cur_target->depth;
+            }
         }
         command *c = &F->cmds[i];
         SDL_GPUGraphicsPipeline *p;
@@ -4552,6 +4876,17 @@ static void replay(SDL_GPUCommandBuffer *cmd)
         }
         if (c->draw.ps.stencil_enable)
             SDL_SetGPUStencilReference(pass, c->draw.stencil_ref);
+        /* 3D on: a full-screen overlay drawn after the scene was copied (a
+         * fade, a flash, a tint) is drawn into that copy too (below), so
+         * the view under it still matches it and keeps its depth. */
+        bool flash = scene_snapped && i >= stereo_at && !cur_target && !frame_ms && gpu != 1 && gpu != 3 &&
+                     flash_overlay(F, c, tex);
+        if (flash) {
+            static bool told;
+            if (!told)
+                SDL_Log("gfx: 3D: a full-screen overlay over the view (command %u), drawn into its copy too", i);
+            told = true;
+        }
         if (gpu) {
             float t = P ? blend : 1.0f;
             /* Not screen-space draws (the HUD, full-screen passes): a
@@ -4598,6 +4933,55 @@ static void replay(SDL_GPUCommandBuffer *cmd)
             SDL_DrawGPUIndexedPrimitives(pass, c->index_count, 1, c->first_index, -(Sint32)c->vbase, 0);
             prof_draws++;
         }
+        if (stereo_view_color && !scene_snapped && !cur_target &&
+            (tex[0] == stereo_view_color || tex[1] == stereo_view_color ||
+             tex[2] == stereo_view_color || tex[3] == stereo_view_color)) {
+            /* The view's target stretched over the screen: the frame now,
+             * and where on it the view is (the whole frame if not known). */
+            float r[4];
+            SDL_EndGPURenderPass(pass);
+            pass = NULL;
+            stereo_snap_scene(cmd);
+            if (screen_rect(F, c, r) && r[2] - r[0] > 8.0f && r[3] - r[1] > 8.0f) {
+                stereo_rect[0] = SDL_clamp(r[0] / (float)frame_w, 0.0f, 1.0f);
+                stereo_rect[1] = SDL_clamp(r[1] / (float)frame_h, 0.0f, 1.0f);
+                stereo_rect[2] = SDL_clamp(r[2] / (float)frame_w, 0.0f, 1.0f);
+                stereo_rect[3] = SDL_clamp(r[3] / (float)frame_h, 0.0f, 1.0f);
+            }
+            {
+                static bool told;
+                if (!told)
+                    SDL_Log("gfx: 3D: the view is drawn in a target and stretched over the screen at "
+                            "%.3f,%.3f to %.3f,%.3f", (double)stereo_rect[0], (double)stereo_rect[1],
+                            (double)stereo_rect[2], (double)stereo_rect[3]);
+                told = true;
+            }
+            flash = false;
+        }
+        if (flash) {
+            SDL_EndGPURenderPass(pass);
+            pass = begin_snap_pass(cmd);
+            if (pass) {
+                SDL_BindGPUGraphicsPipeline(pass, p);
+                SDL_SetGPUViewport(pass, &vp);
+                bind_geometry(pass, gpu, c);
+                SDL_BindGPUFragmentSamplers(pass, 0, tsb, 4);
+                SDL_PushGPUFragmentUniformData(cmd, 0, &c->draw.ff, sizeof c->draw.ff);
+                if (c->draw.ps.stencil_enable)
+                    SDL_SetGPUStencilReference(pass, c->draw.stencil_ref);
+                if (gpu) {      /* fixed-function on the GPU: its uniforms as pushed above */
+                    SDL_PushGPUVertexUniformData(cmd, 0, &F->fvf_us[c->fvf], sizeof F->fvf_us[0]);
+                    SDL_DrawGPUIndexedPrimitives(pass, c->vsh_index_count, 1, c->vsh_first_index, 0, 0);
+                } else {
+                    float b[4] = { P ? blend : 1.0f, P && c->prev_vbase >= 0 ? 1.0f : 0.0f,
+                                   0.0f, depth_rev ? 1.0f : 0.0f };
+                    SDL_PushGPUVertexUniformData(cmd, 0, b, sizeof b);
+                    SDL_DrawGPUIndexedPrimitives(pass, c->index_count, 1, c->first_index, -(Sint32)c->vbase, 0);
+                }
+                SDL_EndGPURenderPass(pass);
+            }
+            pass = NULL;    /* the next draw begins the frame's pass again */
+        }
         rec_sdl_ns += SDL_GetTicksNS() - rt1;
         rec_draws++;
     }
@@ -4607,6 +4991,8 @@ static void replay(SDL_GPUCommandBuffer *cmd)
     }
     if (bloom_at == F->ncmds && replay_limit >= F->ncmds)     /* the last 3D draw was the frame's last command */
         bloom_pass(cmd, bloom);
+    if (stereo_at == F->ncmds && replay_limit >= F->ncmds && stereo_on_frame)
+        stereo_snap_scene(cmd);
     prof_cmd_out = cmd;
 }
 
@@ -7110,6 +7496,11 @@ static void draw_frame_main(frame_data *f, frame_data *prev, float t)
         if (prof_frame)
             cmd = prof_cmd_out;     /* the profile submitted the passes before */
         present_pass(cmd);
+        {
+            int sm = stereo_mode();
+            if (sm)
+                stereo_pass(cmd, sm);
+        }
         prof_cut(&cmd, 2);
         prof_frame = false;
         main_record_ns += SDL_GetTicksNS() - r0;

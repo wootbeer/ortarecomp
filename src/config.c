@@ -27,7 +27,8 @@ static pdo_settings settings = { .render_scale2 = 2, .msaa = 1, .aspect = PDO_AS
                                   .master_volume = 100, .gpu_vertex = true, .gpu_fixed = true,
                                   .lsfg_multiplier = 1, .anisotropy = 1, .mouse_aim = PDO_MOUSE_RELATIVE, .mouse_speed = 100, .show_building = true,
                                   .skip_logos = true, .rumble = 100, .touch_size = 100, .touch_opacity = 30, .hrtf = true, .depth_reversed = PDO_DEPTH_REVERSED_DEFAULT, .pic_contrast = 100,
-                                  .pic_gamma = 100, .pic_saturation = 100, .save_slot = 1 };
+                                  .pic_gamma = 100, .pic_saturation = 100, .save_slot = 1,
+                                  .stereo_depth = 2, .stereo_pop = 1 };
 
 pdo_settings *pdo_settings_get(void)
 {
@@ -286,6 +287,15 @@ static bool load_setting(pdo_config *cfg, const char *line, const char *value)
             settings.gpu_fixed = SDL_atoi(value) != 0;
         else if (strcmp(line, "frame_interp") == 0)
             settings.frame_interp = SDL_atoi(value) != 0;
+        else if (strcmp(line, "stereo") == 0)
+            settings.stereo = strcmp(value, "sbs") == 0        ? PDO_STEREO_SBS
+                            : strcmp(value, "vr") == 0         ? PDO_STEREO_VR
+                            : strcmp(value, "anaglyph") == 0   ? PDO_STEREO_ANAGLYPH
+                                                               : PDO_STEREO_OFF;
+        else if (strcmp(line, "stereo_depth") == 0)
+            settings.stereo_depth = clamp_int(SDL_atoi(value), 0, 4);
+        else if (strcmp(line, "stereo_pop") == 0)
+            settings.stereo_pop = clamp_int(SDL_atoi(value), 0, 2);
         else if (strcmp(line, "bloom") == 0)
             settings.bloom = strcmp(value, "high") == 0 ? 2 : strcmp(value, "low") == 0 ? 1 : 0;
         else if (strcmp(line, "anisotropy") == 0) {
@@ -412,7 +422,10 @@ static int config_text(const pdo_config *cfg, char *text, size_t cap)
                  "picture_saturation=%d\n"
                  "audio_3d=%s\n"
                  "audio_hrtf=%d\n"
-                 "save_slot=%d\n",
+                 "save_slot=%d\n"
+                 "stereo=%s\n"
+                 "stereo_depth=%d\n"
+                 "stereo_pop=%d\n",
                  cfg->game_dir, settings.render_scale2 / 2.0, settings.msaa,
                  settings.aspect == PDO_ASPECT_16_9 ? "16:9" : settings.aspect == PDO_ASPECT_21_9 ? "21:9" : "4:3",
                  settings.fit == PDO_FIT_STRETCH ? "stretch" : settings.fit == PDO_FIT_ZOOM ? "zoom" : "bars",
@@ -434,7 +447,10 @@ static int config_text(const pdo_config *cfg, char *text, size_t cap)
                  settings.picture_crt, settings.pic_brightness, settings.pic_contrast, settings.pic_gamma,
                  settings.pic_saturation, settings.audio_out == PDO_AUDIO_HEADPHONES ? "headphones"
                  : settings.audio_out == PDO_AUDIO_SURROUND ? "surround" : "speakers",
-                 settings.hrtf, settings.save_slot);
+                 settings.hrtf, settings.save_slot,
+                 settings.stereo == PDO_STEREO_SBS ? "sbs" : settings.stereo == PDO_STEREO_VR ? "vr"
+                 : settings.stereo == PDO_STEREO_ANAGLYPH ? "anaglyph" : "off",
+                 settings.stereo_depth, settings.stereo_pop);
     if (n < 0 || (size_t)n >= cap)
         return -1;
     return n + (int)pdo_input_save(text + n, cap - (size_t)n);
@@ -601,14 +617,16 @@ void pdo_settings_log(void)
     char line[512];
     const pdo_settings *s = pdo_settings_get();
     snprintf(line, sizeof line, "%gx, msaa %d, fxaa %d, anisotropy %d, bloom %d, frame interp %d, vertex programs on %s, "
-             "fixed function on %s, aspect %s%s, frame rate %d, save file %d, mouse aim %s %d%%%s",
+             "fixed function on %s, aspect %s%s, frame rate %d, save file %d, mouse aim %s %d%%%s, 3D %s %d %d",
              s->render_scale2 / 2.0, s->msaa, s->fxaa,
              s->anisotropy, s->bloom, s->frame_interp, s->gpu_vertex ? "GPU" : "CPU", s->gpu_fixed ? "GPU" : "CPU",
              s->aspect == PDO_ASPECT_16_9 ? "16:9" : s->aspect == PDO_ASPECT_21_9 ? "21:9" : "4:3",
              s->aspect == PDO_ASPECT_21_9 ? (s->hud_edges ? " (HUD edges)" : " (HUD centered)") : "",
              s->fps30 ? 30 : 60, s->save_slot,
              s->mouse_aim == PDO_MOUSE_OFF ? "off" : s->mouse_aim == PDO_MOUSE_LIGHTGUN ? "lightgun" : "relative",
-             s->mouse_speed, s->dual_stick ? ", dual-stick" : "");
+             s->mouse_speed, s->dual_stick ? ", dual-stick" : "",
+             s->stereo == PDO_STEREO_SBS ? "side by side" : s->stereo == PDO_STEREO_VR ? "VR"
+             : s->stereo == PDO_STEREO_ANAGLYPH ? "red/cyan" : "off", s->stereo_depth, s->stereo_pop);
     if (strcmp(line, last)) {
         SDL_Log("settings%s: %s", last[0] ? " changed" : "", line);
         SDL_strlcpy(last, line, sizeof last);

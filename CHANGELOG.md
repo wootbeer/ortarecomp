@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Added
+
+- Stereoscopic 3D (experimental, Display > 3D): side by side, VR (side by
+  side, its shape kept) or red/cyan, with 3D depth and 3D pop-out. Each
+  eye's picture is made from the finished frame and its depth, so the game
+  still draws once; the HUD stays at screen depth. Anti-aliasing is off
+  while it is on. From Concept of Love.
+
 ### Fixed
 
 - A rare crash after long, busy play with frame interpolation on.

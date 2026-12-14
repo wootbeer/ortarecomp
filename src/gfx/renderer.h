@@ -297,6 +297,10 @@ void pdo_gfx_surface_size(const pdo_surface *s, int *w, int *h);
 /* The display gamma ramp: 256 red, then 256 green, then 256 blue entries
  * (Xbox D3DGAMMARAMP), applied when the frame is presented. */
 void pdo_gfx_set_gamma(const uint8_t ramp[768]);
+/* Game thread, from 3D draws to the screen: their depth terms, so that
+ * z_ndc = a + b / w (w the clip w, the view's distance), for stereoscopic
+ * 3D (renderer.c, stereo_pass). The latest is used. */
+void pdo_gfx_stereo_terms(float a, float b);
 
 /* Replay the recorded frame and show it. Returns false if the player closed
  * the window. */

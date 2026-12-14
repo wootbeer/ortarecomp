@@ -129,6 +129,15 @@ offsets and the nearest game function (`sub_XXXXXXXX`), no symbols needed.
    aim update (src/guest/mouse_aim.c); RT is A, LT is Y.
    pd1 mouse aim: tried and not kept; what was learnt is in
    docs/orta-facts.md (pd1's input). pd1's mouse tilts the stick.
+9. Stereoscopic 3D (experimental, Display > 3D; from Concept of Love):
+   `shaders/stereo.frag` makes each eye from the finished picture and the
+   3D view's depth. Orta draws the view in its 512x384 target and stretches
+   it: renderer.c `stereo_find_view` picks the target with the most 3D
+   draws, the frame is copied right after the stretch (the HUD is what
+   differs from it), the stretch's rectangle maps the depth. Depth terms
+   from two vertices of a vertex program's draw (d3d_hle.c
+   `stereo_candidate`), logged as "3D depth terms". Not yet seen running:
+   check the log's "gfx: 3D" lines and pd1.
 
 ## Testing
 

@@ -49,6 +49,8 @@ enum { ITEM_SCALE, ITEM_MSAA, ITEM_ANISO, ITEM_ASPECT, ITEM_HUD, ITEM_FIT, ITEM_
        ITEM_PIC_LOOK, ITEM_PIC_BLOOM, ITEM_PIC_BRIGHT, ITEM_PIC_CONTRAST, ITEM_PIC_GAMMA, ITEM_PIC_SAT, ITEM_PIC_RESET,
        /* links to the pages, and back */
        ITEM_GO_DISPLAY, ITEM_GO_PICTURE, ITEM_GO_SOUND, ITEM_GO_GAMEPLAY, ITEM_GO_ADVANCED, ITEM_GO_TOUCH, ITEM_BACK,
+       /* stereoscopic 3D (shaders/stereo.frag) */
+       ITEM_STEREO, ITEM_STEREO_DEPTH, ITEM_STEREO_POP,
        ITEM_COUNT };
 
 /* The menu is pages: a short main list (the game's, or the launcher's
@@ -74,14 +76,18 @@ static const int launcher_main[] = { ITEM_START, ITEM_PICK, ITEM_SLOT, ITEM_GO_D
 /* Always fullscreen there: no Fullscreen line; and always in step with the
  * screen (apply_vsync, renderer.c): no VSync line. */
 static const int display_game[] = { ITEM_SCALE, ITEM_MSAA, ITEM_ANISO, ITEM_ASPECT, ITEM_HUD, ITEM_FIT, ITEM_MOVIES, ITEM_SOFT, ITEM_RATE, ITEM_SHADOWS,
-                                    ITEM_PIC_BLOOM, ITEM_GO_PICTURE, ITEM_BACK };
+                                    ITEM_PIC_BLOOM, ITEM_STEREO, ITEM_STEREO_DEPTH, ITEM_STEREO_POP,
+                                    ITEM_GO_PICTURE, ITEM_BACK };
 static const int display_launcher[] = { ITEM_SCALE, ITEM_MSAA, ITEM_ANISO, ITEM_ASPECT, ITEM_HUD, ITEM_FIT, ITEM_MOVIES, ITEM_SOFT,
-                                        ITEM_RATE, ITEM_SHADOWS, ITEM_PIC_BLOOM, ITEM_GO_PICTURE, ITEM_BACK };
+                                        ITEM_RATE, ITEM_SHADOWS, ITEM_PIC_BLOOM, ITEM_STEREO, ITEM_STEREO_DEPTH, ITEM_STEREO_POP,
+                                    ITEM_GO_PICTURE, ITEM_BACK };
 #else
 static const int display_game[] = { ITEM_SCALE, ITEM_MSAA, ITEM_ANISO, ITEM_ASPECT, ITEM_HUD, ITEM_FIT, ITEM_MOVIES, ITEM_SOFT, ITEM_VSYNC, ITEM_RATE, ITEM_SHADOWS,
-                                    ITEM_PIC_BLOOM, ITEM_GO_PICTURE, ITEM_BACK };
+                                    ITEM_PIC_BLOOM, ITEM_STEREO, ITEM_STEREO_DEPTH, ITEM_STEREO_POP,
+                                    ITEM_GO_PICTURE, ITEM_BACK };
 static const int display_launcher[] = { ITEM_SCALE, ITEM_MSAA, ITEM_ANISO, ITEM_ASPECT, ITEM_HUD, ITEM_FIT, ITEM_MOVIES, ITEM_FULLSCREEN, ITEM_SOFT,
-                                        ITEM_VSYNC, ITEM_RATE, ITEM_SHADOWS, ITEM_PIC_BLOOM, ITEM_GO_PICTURE, ITEM_BACK };
+                                        ITEM_VSYNC, ITEM_RATE, ITEM_SHADOWS, ITEM_PIC_BLOOM, ITEM_STEREO, ITEM_STEREO_DEPTH, ITEM_STEREO_POP,
+                                    ITEM_GO_PICTURE, ITEM_BACK };
 #endif
 static const int picture_items[] = { ITEM_PIC_LOOK, ITEM_PIC_BRIGHT, ITEM_PIC_CONTRAST, ITEM_PIC_GAMMA, ITEM_PIC_SAT,
                                      ITEM_PIC_RESET, ITEM_BACK };
@@ -438,6 +444,9 @@ static void change(int dir)
     case ITEM_QUIT:   if (dir > 0) ask_quit(); break;
     case ITEM_PIC_LOOK:     s->picture_crt = !s->picture_crt; break;
     case ITEM_PIC_BLOOM:    s->bloom = SDL_clamp(s->bloom + dir, 0, 2); break;
+    case ITEM_STEREO:       s->stereo = (s->stereo + PDO_STEREO_COUNT + dir) % PDO_STEREO_COUNT; break;
+    case ITEM_STEREO_DEPTH: s->stereo_depth = SDL_clamp(s->stereo_depth + dir, 0, 4); break;
+    case ITEM_STEREO_POP:   s->stereo_pop = SDL_clamp(s->stereo_pop + dir, 0, 2); break;
     case ITEM_PIC_BRIGHT:   s->pic_brightness = SDL_clamp(s->pic_brightness + 5 * dir, -50, 50); break;
     case ITEM_PIC_CONTRAST: s->pic_contrast = SDL_clamp(s->pic_contrast + 5 * dir, 50, 150); break;
     case ITEM_PIC_GAMMA:    s->pic_gamma = SDL_clamp(s->pic_gamma + 5 * dir, 50, 200); break;
@@ -974,6 +983,21 @@ static float value_of(int item, char *v, size_t n)
         snprintf(v, n, "%s", levels[SDL_clamp(s->bloom, 0, 2)]);
         break;
     }
+    case ITEM_STEREO: {
+        static const char *modes[PDO_STEREO_COUNT] = { "Off", "Side by side", "VR", "Red/cyan" };
+        snprintf(v, n, "%s", modes[SDL_clamp(s->stereo, 0, PDO_STEREO_COUNT - 1)]);
+        break;
+    }
+    case ITEM_STEREO_DEPTH: {
+        static const char *depths[5] = { "Lowest", "Low", "Default", "High", "Highest" };
+        snprintf(v, n, "%s", depths[SDL_clamp(s->stereo_depth, 0, 4)]);
+        break;
+    }
+    case ITEM_STEREO_POP: {
+        static const char *pops[3] = { "Low", "Default", "High" };
+        snprintf(v, n, "%s", pops[SDL_clamp(s->stereo_pop, 0, 2)]);
+        break;
+    }
     case ITEM_PIC_BRIGHT:   snprintf(v, n, "%+d", s->pic_brightness); return (s->pic_brightness + 50) / 100.0f;
     case ITEM_PIC_CONTRAST: snprintf(v, n, "%d%%", s->pic_contrast); return (s->pic_contrast - 50) / 100.0f;
     case ITEM_PIC_GAMMA:    snprintf(v, n, "%d.%02d", s->pic_gamma / 100, s->pic_gamma % 100);
@@ -1065,6 +1089,9 @@ static const char *label_of(int item)
     case ITEM_VOLUME:  return "Master";
     case ITEM_PIC_LOOK:     return "Look";
     case ITEM_PIC_BLOOM:    return "Bloom";
+    case ITEM_STEREO:       return "3D";
+    case ITEM_STEREO_DEPTH: return "3D depth";
+    case ITEM_STEREO_POP:   return "3D pop-out";
     case ITEM_PIC_BRIGHT:   return "Brightness";
     case ITEM_PIC_CONTRAST: return "Contrast";
     case ITEM_PIC_GAMMA:    return "Gamma";
@@ -1138,6 +1165,9 @@ static const char *help_of(int item)
     case ITEM_VOLUME:  return "Everything the game plays.";
     case ITEM_PIC_LOOK:     return "CRT: richer, like an old TV.";
     case ITEM_PIC_BLOOM:    return "A glow around bright lights.";
+    case ITEM_STEREO:       return "Stereo picture. No anti-aliasing while on.";
+    case ITEM_STEREO_DEPTH: return "How far apart the eyes are.";
+    case ITEM_STEREO_POP:   return "How much comes out of the screen.";
     case ITEM_PIC_BRIGHT:   return "Lighter or darker overall.";
     case ITEM_PIC_CONTRAST: return "Darks darker, lights lighter.";
     case ITEM_PIC_GAMMA:    return "Above 1 lifts the midtones.";

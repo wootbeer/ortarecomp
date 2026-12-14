@@ -34,6 +34,10 @@ Available for Windows, Linux / Steam Deck and Android (preview).
 - **Color correction:** brightness, contrast, gamma and saturation, a CRT
   look, optional TV softening, and bloom (Low or High) that leaves the HUD
   alone.
+- **Stereoscopic 3D (experimental):** side by side, side by side for VR
+  headsets, or red/cyan glasses (Display > 3D), with adjustable depth and
+  pop-out; the HUD stays at screen depth. Anti-aliasing is off while it is
+  on.
 - **Sound:** 3D positional audio through HRTF filters, on
   stereo speakers, headphones or 5.1 surround (shared front and back as on
   the console; or a simple pan), the movies' own 5.1 soundtracks, the
