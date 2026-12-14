@@ -30,9 +30,12 @@ layout(set = 3, binding = 0) uniform Stereo { vec4 st0; vec4 st1; vec4 st2; vec4
 
 float view_z(float d)
 {
+    // z_ndc = x + y / z: y is negative (nearer is lower), and so is
+    // z_ndc - x; a positive z only where both agree.
     float ndc = st0.w != 0.0 ? 1.0 - d : d;
     float den = ndc - st1.x;
-    return den > 1e-7 ? st1.y / den : 1e9;
+    float z = abs(den) > 1e-9 ? st1.y / den : 1e9;
+    return z > 0.0 ? z : 1e9;
 }
 
 bool far_at(float d)

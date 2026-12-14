@@ -4408,36 +4408,47 @@ static uint32_t stereo_find_view(bool *on_frame)
  * the view flat (the HUD); one of these changed every pixel it covered,
  * and the whole picture went flat while it was there. Drawn into
  * scene_snap as well, the view under it matches again. Only flat
- * (screen-space) draws, untextured (a uniform colour: a picture over the
- * screen stays flat, as the HUD), covering the whole frame, and writing
- * neither depth nor stencil (drawn twice, the second would test what the
- * first wrote). */
+ * (screen-space) draws covering the whole frame, writing neither depth nor
+ * stencil (drawn twice, the second would test what the first wrote), and
+ * either blended over the view (Orta's lightning flash is textured) or a
+ * uniform colour: an opaque picture over the screen (a menu's backdrop)
+ * stays flat, as the HUD. *why: the reason one over the whole frame was
+ * not taken (for the log), else NULL. */
 #define GL_KEEP_OP 0x1E00
-static bool flash_overlay(const frame_data *f, const command *c, SDL_GPUTexture *const tex[4])
+static bool flash_overlay(const frame_data *f, const command *c, SDL_GPUTexture *const tex[4], const char **why)
 {
     const pdo_pipeline_state *ps = &c->draw.ps;
     const float *vp = c->draw.viewport;
     float r[4];
+    bool plain = (c->draw.ff.ps_final[2] & 0xFF) == 0;
 
+    *why = NULL;
     if (c->kind != CMD_DRAW || c->vsh)
-        return false;
-    for (int s = 0; s < 4; s++)
-        if (tex[s] != white)
-            return false;
-    if ((c->draw.ff.ps_final[2] & 0xFF) != 0)
-        return false;
-    if (ps->z_enable && ps->z_write)
-        return false;
-    if (ps->stencil_enable && ps->stencil_write_mask &&
-        (ps->stencil_fail != GL_KEEP_OP || ps->stencil_zfail != GL_KEEP_OP || ps->stencil_pass != GL_KEEP_OP))
         return false;
     if (vp[0] > 0.02f * (float)frame_w || vp[1] > 0.02f * (float)frame_h ||
         vp[2] < 0.98f * (float)frame_w || vp[3] < 0.98f * (float)frame_h)
         return false;
     if (!screen_rect(f, c, r))      /* also: not 3D */
         return false;
-    return r[0] <= 0.02f * (float)frame_w && r[2] >= 0.98f * (float)frame_w &&
-           r[1] <= 0.02f * (float)frame_h && r[3] >= 0.98f * (float)frame_h;
+    if (!(r[0] <= 0.02f * (float)frame_w && r[2] >= 0.98f * (float)frame_w &&
+          r[1] <= 0.02f * (float)frame_h && r[3] >= 0.98f * (float)frame_h))
+        return false;
+    for (int s = 0; s < 4; s++)
+        plain = plain && tex[s] == white;
+    if (!ps->blend_enable && !plain) {
+        *why = "an opaque picture";
+        return false;
+    }
+    if (ps->z_enable && ps->z_write) {
+        *why = "it writes depth";
+        return false;
+    }
+    if (ps->stencil_enable && ps->stencil_write_mask &&
+        (ps->stencil_fail != GL_KEEP_OP || ps->stencil_zfail != GL_KEEP_OP || ps->stencil_pass != GL_KEEP_OP)) {
+        *why = "it writes stencil";
+        return false;
+    }
+    return true;
 }
 
 /* A pass drawing into scene_snap, with the frame's depth and stencil (as
@@ -4901,8 +4912,16 @@ static void replay(SDL_GPUCommandBuffer *cmd)
         /* 3D on: a full-screen overlay drawn after the scene was copied (a
          * fade, a flash, a tint) is drawn into that copy too (below), so
          * the view under it still matches it and keeps its depth. */
+        const char *flash_why = NULL;
         bool flash = scene_snapped && i >= stereo_at && !cur_target && !frame_ms && gpu != 1 && gpu != 3 &&
-                     flash_overlay(F, c, tex);
+                     flash_overlay(F, c, tex, &flash_why);
+        if (flash_why) {
+            static Uint64 told_at;
+            if (SDL_GetTicks() >= told_at + 10000) {
+                SDL_Log("gfx: 3D: a draw over the whole screen (command %u) is left flat: %s", i, flash_why);
+                told_at = SDL_GetTicks();
+            }
+        }
         if (flash) {
             static bool told;
             if (!told)
