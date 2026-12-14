@@ -4271,6 +4271,51 @@ static float stereo_vrect[4];               /* and where in its target: the view
                                              * (Orta's: 512x360 at 0,12 of 512x384), x0 y0 x1 y1 */
 static struct { uint32_t at, paste, n, after, full, full_flat; } stereo_seen;  /* this frame's, for the log */
 static int stereo_debug = -1;               /* PDO_STEREO_DEBUG=1: what is flat (magenta) and the depth */
+/* The view's depth after its last solid 3D draw (opaque, writing depth and
+ * color): what is drawn after it, blended, may write depth over everything
+ * (Orta: a see-through shell around the camera), and the depth at the end
+ * was that shell's alone. */
+static SDL_GPUTexture *stereo_zcopy;
+static Uint32 stereo_zw, stereo_zh;
+static bool stereo_zfailed;
+
+static void stereo_copy_depth(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *depth, Uint32 w, Uint32 h)
+{
+    SDL_GPUTextureLocation a, b;
+    SDL_GPUCopyPass *copy;
+
+    if (stereo_zfailed || !depth || !w || !h)
+        return;
+    if (!stereo_zcopy || stereo_zw != w || stereo_zh != h) {
+        SDL_GPUTextureCreateInfo ti;
+        SDL_ReleaseGPUTexture(dev, stereo_zcopy);
+        SDL_zero(ti);
+        ti.type = SDL_GPU_TEXTURETYPE_2D;
+        ti.format = depth_format;
+        ti.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+        ti.width = w;
+        ti.height = h;
+        ti.layer_count_or_depth = 1;
+        ti.num_levels = 1;
+        stereo_zcopy = SDL_CreateGPUTexture(dev, &ti);
+        stereo_zw = w;
+        stereo_zh = h;
+        if (!stereo_zcopy) {
+            SDL_Log("gfx: 3D: cannot make the depth's copy (%s); the depth at the frame's end instead",
+                    SDL_GetError());
+            stereo_zfailed = true;
+            return;
+        }
+    }
+    copy = SDL_BeginGPUCopyPass(cmd);
+    SDL_zero(a);
+    SDL_zero(b);
+    a.texture = depth;
+    b.texture = stereo_zcopy;
+    SDL_CopyGPUTextureToTexture(copy, &a, &b, w, h, 1, false);
+    SDL_EndGPUCopyPass(copy);
+    stereo_depth_tex = stereo_zcopy;
+}
 static SDL_SpinLock stereo_lock;
 static float stereo_terms[2];
 static bool stereo_have_terms;
@@ -4362,9 +4407,9 @@ static void stereo_snap_scene(SDL_GPUCommandBuffer *cmd)
  * most 3D draws, not a shadow map; the frame itself counts too), and the
  * command after its last 3D draw there. Keyed by the target's surfaces, as
  * CMD_TARGET gives them. */
-static uint32_t stereo_find_view(bool *on_frame)
+static uint32_t stereo_find_view(bool *on_frame, uint32_t *depth_at)
 {
-    struct { uint32_t data, format, zdata, n, last; } k[8];
+    struct { uint32_t data, format, zdata, n, last, solid; } k[8];
     int nk = 1, cur = 0, best = 0;
 
     SDL_zeroa(k);       /* k[0]: the frame */
@@ -4392,14 +4437,18 @@ static uint32_t stereo_find_view(bool *on_frame)
                 nk++;
             }
         } else if (c->kind == CMD_DRAW && cur >= 0 && is_3d(F, c)) {
+            const pdo_pipeline_state *ps = &c->draw.ps;
             k[cur].n++;
             k[cur].last = i + 1;
+            if (!ps->blend_enable && ps->z_enable && ps->z_write && ps->color_write)
+                k[cur].solid = i + 1;
         }
     }
     for (int j = 1; j < nk; j++)
         if (k[j].n > k[best].n)
             best = j;
     *on_frame = best == 0;
+    *depth_at = k[best].n && k[best].solid ? k[best].solid : UINT32_MAX;
     return k[best].n ? k[best].last : UINT32_MAX;
 }
 
@@ -4567,6 +4616,7 @@ static void replay(SDL_GPUCommandBuffer *cmd)
     uint32_t bloom_at = UINT32_MAX;     /* the command after the frame's last 3D draw */
     uint32_t stereo_at = UINT32_MAX;    /* 3D: after the view's last 3D draw (after bloom) */
     bool stereo_on_frame = true;        /* the view is drawn on the frame itself, not in a target */
+    uint32_t stereo_depth_at = UINT32_MAX;  /* after the view's last solid 3D draw: its depth copied */
     int once = interp_once();
 
     upload_frame(cmd);
@@ -4595,13 +4645,22 @@ static void replay(SDL_GPUCommandBuffer *cmd)
     SDL_zero(stereo_seen);
     stereo_seen.paste = UINT32_MAX;
     if (stereo_mode())
-        stereo_at = stereo_find_view(&stereo_on_frame);
+        stereo_at = stereo_find_view(&stereo_on_frame, &stereo_depth_at);
     for (uint32_t i = 0; i < F->ncmds; i++) {
         if (i == bloom_at && i < replay_limit) {
             if (pass)
                 SDL_EndGPURenderPass(pass);
             pass = NULL;
             bloom_pass(cmd, bloom);
+        }
+        if (i == stereo_depth_at && i < replay_limit) {
+            if (pass)
+                SDL_EndGPURenderPass(pass);
+            pass = NULL;
+            if (cur_target && !cur_target->depth_only)
+                stereo_copy_depth(cmd, cur_target->depth, cur_target->pw, cur_target->ph);
+            else if (!cur_target)
+                stereo_copy_depth(cmd, frame_depth, (Uint32)sc(frame_w), (Uint32)sc(frame_h));
         }
         if (i == stereo_at && i < replay_limit) {
             if (stereo_on_frame) {
@@ -4613,7 +4672,8 @@ static void replay(SDL_GPUCommandBuffer *cmd)
                 /* the view's target: copied once it is stretched over the screen (below) */
                 const float *v = F->cmds[i - 1].draw.viewport;
                 stereo_view_color = cur_target->color;
-                stereo_depth_tex = cur_target->depth;
+                if (!stereo_zcopy || stereo_depth_tex != stereo_zcopy)    /* not copied this frame */
+                    stereo_depth_tex = cur_target->depth;
                 /* the part of the target its last 3D draw drew in: the
                  * paste stretches that part over the screen */
                 if (cur_target->w && cur_target->h && v[2] > 8.0f && v[3] > 8.0f) {
@@ -5054,10 +5114,11 @@ static void replay(SDL_GPUCommandBuffer *cmd)
                 SDL_Log("gfx: 3D: the view on the screen itself, its 3D draws end at command %u of %u%s",
                         stereo_at, F->ncmds, scene_snapped ? "" : "; not copied: all flat");
             else if (stereo_seen.paste != UINT32_MAX)
-                SDL_Log("gfx: 3D: the view in a target, its 3D draws end at command %u of %u, pasted at %u; "
-                        "after it %u draws on the screen, %u of them over all of it (%u drawn into the copy too)",
-                        stereo_at, F->ncmds, stereo_seen.paste, stereo_seen.after, stereo_seen.full,
-                        stereo_seen.full_flat);
+                SDL_Log("gfx: 3D: the view in a target, its 3D draws end at command %u of %u (depth taken at %u, "
+                        "after its last solid one), pasted at %u; after it %u draws on the screen, %u of them over "
+                        "all of it (%u drawn into the copy too)",
+                        stereo_at, F->ncmds, stereo_depth_at, stereo_seen.paste, stereo_seen.after,
+                        stereo_seen.full, stereo_seen.full_flat);
             else
                 SDL_Log("gfx: 3D: the view in a target, its 3D draws end at command %u of %u, but no draw "
                         "pastes it on the screen: all flat", stereo_at, F->ncmds);
