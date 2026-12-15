@@ -71,10 +71,16 @@ typedef struct pdo_settings {
     bool hrtf;              /* 3D sounds through the Xbox's HRTF filters (on 5.1 shared front and
                                back), else a pan, the model head or the corners (dsound_hle.c) */
     int  save_slot;         /* 1-3: which save file the game sees (pdo_save_dir), chosen before it starts */
+    /* Stereoscopic 3D (shaders/stereo.frag): each eye's picture made from
+     * the finished frame and its depth (renderer.c, stereo_pass). */
+    int  stereo;            /* PDO_STEREO_*: off, side by side, side by side for VR, red/cyan */
+    int  stereo_depth;      /* 0-4: how far apart the eyes are (2 the default) */
+    int  stereo_pop;        /* 0-2: how near the screen's plane sits (what comes out of it) */
 } pdo_settings;
 
 /* 21:9 is the game's widescreen mode made wider (2.37:1, 64:27). */
 enum { PDO_ASPECT_4_3, PDO_ASPECT_16_9, PDO_ASPECT_21_9, PDO_ASPECT_COUNT };
+enum { PDO_STEREO_OFF, PDO_STEREO_SBS, PDO_STEREO_VR, PDO_STEREO_ANAGLYPH, PDO_STEREO_COUNT };
 enum { PDO_AUDIO_STEREO, PDO_AUDIO_HEADPHONES, PDO_AUDIO_SURROUND, PDO_AUDIO_COUNT };
 /* Android's on-screen controls: hidden while a gamepad is connected, always shown, or never. */
 enum { PDO_TOUCH_AUTO, PDO_TOUCH_ALWAYS, PDO_TOUCH_OFF, PDO_TOUCH_COUNT };
