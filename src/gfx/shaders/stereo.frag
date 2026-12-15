@@ -82,21 +82,26 @@ vec3 eye(vec2 uv, float side)
 
 void main()
 {
-    // The screen's plane: at the distance of what is around the picture's
-    // middle (the dragon, mostly), times the setting; the sky alone: far.
-    // A 5x5 grid over the middle fifth, not five points: something small
-    // passing one point (a pole, a person) moved the whole picture sideways
-    // for a moment.
-    float zf = 0.0, n = 0.0;
+    // The screen's plane: at the distance of what is nearest around the
+    // picture's middle (the dragon, mostly), times the setting; the sky
+    // alone: far. An average over there put it in the distance, behind the
+    // background, and the dragon came out of the screen past the limit.
+    // The second nearest of a 5x5 grid, so that something small passing
+    // one point (a pole, a shot) does not move the whole picture sideways.
+    float z1 = 1e9, z2 = 1e9;
     for (int gy = -2; gy <= 2; gy++)
         for (int gx = -2; gx <= 2; gx++) {
-            float d = texture(depth_tex, mix(st3.xy, st3.zw, vec2(0.5, 0.55) + vec2(float(gx), float(gy)) * 0.05)).r;
+            float d = texture(depth_tex, mix(st3.xy, st3.zw, vec2(0.5, 0.6) + vec2(float(gx) * 0.06, float(gy) * 0.07))).r;
             if (!far_at(d)) {
-                zf += view_z(d);
-                n += 1.0;
+                float z = view_z(d);
+                if (z < z1) {
+                    z2 = z1;
+                    z1 = z;
+                } else if (z < z2)
+                    z2 = z;
             }
         }
-    conv_z = n > 0.0 ? zf / n * st0.z : 1e9;
+    conv_z = z2 < 1e9 ? z2 * st0.z : z1 < 1e9 ? z1 * st0.z : 1e9;
 
     int mode = int(st0.x + 0.5);
     if (mode >= 10) {   // PDO_STEREO_DEBUG

@@ -136,10 +136,11 @@ offsets and the nearest game function (`sub_XXXXXXXX`), no symbols needed.
    draws, the frame is copied right after the stretch (the HUD is what
    differs from it), the stretch's rectangle maps the depth. Depth terms
    from two vertices of a vertex program's draw (d3d_hle.c
-   `stereo_candidate`), logged as "3D depth terms". First test: side by
-   side looked right in play; red/cyan came out with both eyes alike (all
-   flat?). `PDO_STEREO_DEBUG=1` shows what is flat (magenta) and the depth;
-   the log's "gfx: 3D" line every 10 s says what was drawn after the paste.
+   `stereo_candidate`), logged as "3D depth terms". Depth copied after
+   the view's last solid draw (a see-through shell writes depth over all
+   later). `PDO_STEREO_DEBUG=1` shows what is flat (magenta) and the depth;
+   seen right in episode 1. Screen plane: second nearest of a grid at the
+   middle (the dragon). Next: judge red/cyan and side by side by eye.
 
 ## Testing
 
