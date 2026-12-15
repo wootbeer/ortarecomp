@@ -4276,6 +4276,16 @@ static void push_consts(SDL_GPUCommandBuffer *cmd, const command *c, float t)
  * program's vertices. */
 static SDL_GPUTexture *stereo_depth_tex;    /* the view's depth this frame (a target's, or the frame's) */
 static SDL_GPUTexture *stereo_view_color;   /* the target the view is drawn in (NULL: the frame itself) */
+static uint32_t stereo_view_w, stereo_view_h;   /* its size, as the game has it */
+/* Draws in the view's target with a texture the HUD draws with on the
+ * screen afterwards: Orta's aiming reticle is drawn into the view (from
+ * the HUD's sheet), and took the depth of what was behind it. They are
+ * drawn on the screen after the view is pasted instead, as the HUD (the
+ * frame's commands, in order; stereo_hud_n of them). */
+static uint32_t *stereo_hud;
+static uint32_t stereo_hud_n, stereo_hud_cap;
+static uint8_t *stereo_key_of;  /* stereo_find_view: each command's target (its k[]), 255 none */
+static uint32_t stereo_key_cap;
 static float stereo_rect[4];                /* where the view is on the screen, of the frame: x0 y0 x1 y1 */
 static float stereo_vrect[4];               /* and where in its target: the view's viewport, of the target
                                              * (Orta's: 512x360 at 0,12 of 512x384), x0 y0 x1 y1 */
@@ -4423,8 +4433,18 @@ static uint32_t stereo_find_view(bool *on_frame, uint32_t *depth_at)
     int nk = 1, cur = 0, best = 0;
 
     SDL_zeroa(k);       /* k[0]: the frame */
+    stereo_hud_n = 0;
+    if (stereo_key_cap < F->ncmds) {
+        uint8_t *nb = SDL_realloc(stereo_key_of, F->ncmds);
+        if (nb) {
+            stereo_key_of = nb;
+            stereo_key_cap = F->ncmds;
+        }
+    }
     for (uint32_t i = 0; i < F->ncmds; i++) {
         const command *c = &F->cmds[i];
+        if (stereo_key_cap >= F->ncmds)
+            stereo_key_of[i] = cur >= 0 ? (uint8_t)cur : 255;
         if (c->kind == CMD_TARGET) {
             uint32_t d = c->surf.data, f = c->surf.format_word, z = c->surf2.data;
             if (!d && f) {
@@ -4458,6 +4478,47 @@ static uint32_t stereo_find_view(bool *on_frame, uint32_t *depth_at)
         if (k[j].n > k[best].n)
             best = j;
     *on_frame = best == 0;
+    if (best && k[best].n && stereo_key_cap >= F->ncmds) {
+        /* the HUD's textures: on the screen after the view's last draw */
+        SDL_GPUTexture *hud[16];
+        int nh = 0;
+        for (uint32_t i = k[best].last; i < F->ncmds && nh < (int)SDL_arraysize(hud); i++) {
+            const tex_slot *t = &F->tex[i * 4];
+            int h;
+            if (F->cmds[i].kind != CMD_DRAW || stereo_key_of[i] != 0 || !t->tex || t->target_w)
+                continue;
+            for (h = 0; h < nh && hud[h] != t->tex; h++)
+                ;
+            if (h == nh)
+                hud[nh++] = t->tex;
+        }
+        bool pasted = false;
+        for (uint32_t i = k[best].last; i < F->ncmds && !pasted; i++)
+            for (int st = 0; st < 4; st++)
+                pasted = pasted || (F->cmds[i].kind == CMD_DRAW && stereo_key_of[i] == 0 &&
+                                    F->tex[i * 4 + st].target_w && F->tex[i * 4 + st].target_data == k[best].data);
+        for (uint32_t i = 0; i < k[best].last && nh && pasted; i++) {
+            const command *c = &F->cmds[i];
+            const tex_slot *t = &F->tex[i * 4];
+            int h;
+            if (c->kind != CMD_DRAW || stereo_key_of[i] != best || !t->tex || t->target_w || c->vsh ||
+                !c->draw.ps.blend_enable || c->draw.ps.z_write)
+                continue;
+            for (h = 0; h < nh && hud[h] != t->tex; h++)
+                ;
+            if (h == nh)
+                continue;
+            if (stereo_hud_n == stereo_hud_cap) {
+                uint32_t n = stereo_hud_cap ? stereo_hud_cap * 2 : 16;
+                uint32_t *nb = SDL_realloc(stereo_hud, n * sizeof *nb);
+                if (!nb)
+                    break;
+                stereo_hud = nb;
+                stereo_hud_cap = n;
+            }
+            stereo_hud[stereo_hud_n++] = i;
+        }
+    }
     *depth_at = k[best].n && k[best].solid ? k[best].solid : UINT32_MAX;
     return k[best].n ? k[best].last : UINT32_MAX;
 }
@@ -4735,16 +4796,28 @@ static void replay(SDL_GPUCommandBuffer *cmd)
     memcpy(stereo_vrect, stereo_rect, sizeof stereo_vrect);
     SDL_zero(stereo_seen);
     stereo_seen.paste = UINT32_MAX;
+    stereo_hud_n = 0;
     if (stereo_mode())
         stereo_at = stereo_find_view(&stereo_on_frame, &stereo_depth_at);
-    for (uint32_t i = 0; i < F->ncmds; i++) {
-        if (i == bloom_at && i < replay_limit) {
+    /* stereo_hud's draws: left out in the view's target (hud_skip, the
+     * next of them), drawn once the view is pasted (hud_at: from 0). */
+    uint32_t next_i = 0, hud_at = stereo_hud_n, hud_skip = 0;
+    for (;;) {
+        uint32_t i;
+        bool hud_late = hud_at < stereo_hud_n;
+        if (hud_late)
+            i = stereo_hud[hud_at++];
+        else if (next_i < F->ncmds)
+            i = next_i++;
+        else
+            break;
+        if (!hud_late && i == bloom_at && i < replay_limit) {
             if (pass)
                 SDL_EndGPURenderPass(pass);
             pass = NULL;
             bloom_pass(cmd, bloom);
         }
-        if (i == stereo_depth_at && i < replay_limit) {
+        if (!hud_late && i == stereo_depth_at && i < replay_limit) {
             if (pass)
                 SDL_EndGPURenderPass(pass);
             pass = NULL;
@@ -4753,7 +4826,7 @@ static void replay(SDL_GPUCommandBuffer *cmd)
             else if (!cur_target)
                 stereo_copy_depth(cmd, frame_depth, (Uint32)sc(frame_w), (Uint32)sc(frame_h));
         }
-        if (i == stereo_at && i < replay_limit) {
+        if (!hud_late && i == stereo_at && i < replay_limit) {
             if (stereo_on_frame) {
                 if (pass)
                     SDL_EndGPURenderPass(pass);
@@ -4763,6 +4836,8 @@ static void replay(SDL_GPUCommandBuffer *cmd)
                 /* the view's target: copied once it is stretched over the screen (below) */
                 const float *v = F->cmds[i - 1].draw.viewport;
                 stereo_view_color = cur_target->color;
+                stereo_view_w = cur_target->w;
+                stereo_view_h = cur_target->h;
                 if (!stereo_zcopy || stereo_depth_tex != stereo_zcopy)    /* not copied this frame */
                     stereo_depth_tex = cur_target->depth;
                 /* the part of the target its last 3D draw drew in: the
@@ -4774,6 +4849,10 @@ static void replay(SDL_GPUCommandBuffer *cmd)
                     stereo_vrect[3] = SDL_clamp((v[1] + v[3]) / (float)cur_target->h, 0.0f, 1.0f);
                 }
             }
+        }
+        if (!hud_late && hud_skip < stereo_hud_n && i == stereo_hud[hud_skip]) {
+            hud_skip++;
+            continue;           /* drawn on the screen after the view (below) */
         }
         command *c = &F->cmds[i];
         SDL_GPUGraphicsPipeline *p;
@@ -4844,7 +4923,9 @@ static void replay(SDL_GPUCommandBuffer *cmd)
             pass = begin_pass(cmd, NULL);
         {
             pdo_pipeline_state ps = c->draw.ps;
-            bool own_fs = false;    /* its setup has or will have its own shader (fs_wait) */
+            bool own_fs = false;
+            if (hud_late)
+                ps.z_enable = 0;    /* the screen's depth is not the view's */    /* its setup has or will have its own shader (fs_wait) */
             bool in_place = false;  /* fs_wait, a target drawn once: its pipeline made here */
             ps.single_sample = cur_target && cur_target->depth_only;
             ps.gpu_vsh = gpu;
@@ -5014,6 +5095,15 @@ static void replay(SDL_GPUCommandBuffer *cmd)
         vp.y = c->draw.viewport[1] * vsy;
         vp.w = c->draw.viewport[2] * vsx;
         vp.h = c->draw.viewport[3] * vsy;
+        if (hud_late && stereo_view_w && stereo_view_h) {
+            /* its place in the view's target, as the paste stretched it */
+            float sx = (stereo_rect[2] - stereo_rect[0]) / SDL_max(stereo_vrect[2] - stereo_vrect[0], 1e-4f);
+            float sy = (stereo_rect[3] - stereo_rect[1]) / SDL_max(stereo_vrect[3] - stereo_vrect[1], 1e-4f);
+            vp.x = (stereo_rect[0] + (c->draw.viewport[0] / (float)stereo_view_w - stereo_vrect[0]) * sx) * (float)frame_w * rscale;
+            vp.y = (stereo_rect[1] + (c->draw.viewport[1] / (float)stereo_view_h - stereo_vrect[1]) * sy) * (float)frame_h * rscale;
+            vp.w = c->draw.viewport[2] / (float)stereo_view_w * sx * (float)frame_w * rscale;
+            vp.h = c->draw.viewport[3] / (float)stereo_view_h * sy * (float)frame_h * rscale;
+        }
         vp.min_depth = depth_rev ? 1.0f - c->draw.viewport[5] : c->draw.viewport[4];
         vp.max_depth = depth_rev ? 1.0f - c->draw.viewport[4] : c->draw.viewport[5];
         if (!rec.vp_set || memcmp(&rec.vp, &vp, sizeof vp)) {
@@ -5144,6 +5234,14 @@ static void replay(SDL_GPUCommandBuffer *cmd)
             pass = NULL;
             stereo_snap_scene(cmd);
             stereo_seen.paste = i;
+            if (scene_snapped && stereo_hud_n && stereo_view_w) {
+                hud_at = 0;     /* the reticle and the like: next, over it */
+                static bool told_hud;
+                if (!told_hud)
+                    SDL_Log("gfx: 3D: %u draws in the view with the HUD's textures (the reticle), drawn flat over it",
+                            stereo_hud_n);
+                told_hud = true;
+            }
             if (screen_rect(F, c, r) && r[2] - r[0] > 8.0f && r[3] - r[1] > 8.0f) {
                 stereo_rect[0] = SDL_clamp(r[0] / (float)frame_w, 0.0f, 1.0f);
                 stereo_rect[1] = SDL_clamp(r[1] / (float)frame_h, 0.0f, 1.0f);

@@ -141,7 +141,10 @@ offsets and the nearest game function (`sub_XXXXXXXX`), no symbols needed.
    later). `PDO_STEREO_DEBUG=1` shows what is flat (magenta) and the depth;
    seen right in episode 1. Screen plane: second nearest of a grid at the
    middle (the dragon), eased over
-   ~1/3 s in a 1x1 float target (`stereo_conv`). Next: judge red/cyan and side by side by eye.
+   ~1/3 s in a 1x1 float target (`stereo_conv`). The reticle is drawn in
+   the view from the HUD's sheet: draws there with a texture the HUD uses
+   later (`stereo_hud`) are drawn after the paste instead, flat. pd1: no
+   depth (its picture is the CPU's), flat in each eye. Next: judge red/cyan and side by side by eye.
 
 ## Testing
 
