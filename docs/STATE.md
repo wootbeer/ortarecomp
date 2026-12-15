@@ -143,8 +143,11 @@ offsets and the nearest game function (`sub_XXXXXXXX`), no symbols needed.
    about their edge in `hud_squeeze`) and Display > Black bars: Zoom
    (issue 61; the window pass zooms 480/448 past the game's 16-line bars;
    a taller view was judged to risk pop-in at the edges). Both on main.
-   Open: issue 60, no dragon on a Mali-G57 (Helio G99): asked for a log
-   and Vertex programs: CPU; suspect the GPU vertex-program path there.
+   Issue 60, no dragon on a Mali-G57: its logs show all three background
+   makers stuck (35 s and more) on the interpreters' pipelines, the
+   dragon's draws waiting behind. Now fs_wait on Mali from the start, and
+   anywhere a pipeline is out 3 s (`bg_watch`: queued vertex interpreter
+   jobs dropped, makers added while all are stuck). To confirm there.
 
 ## Testing
 

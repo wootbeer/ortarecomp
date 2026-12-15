@@ -22,6 +22,11 @@
 ### Fixed
 
 - A rare crash after long, busy play with frame interpolation on.
+- Android, Mali GPUs (e.g. Helio G99): the dragon was never drawn. The
+  driver did not come back from building the large general-purpose
+  pipelines, and the dragon's draws waited behind them for good. On Mali,
+  and on any GPU where a pipeline takes over 3 s, draws now wait for their
+  own smaller pipelines instead, with more builders while all are stuck.
 
 ## v0.1.17 (beta)
 
