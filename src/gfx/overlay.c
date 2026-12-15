@@ -40,7 +40,7 @@ static bool pdo_gfx_lsfg_active(void) { return false; }
 #include "android/android_gpu.h"
 #endif
 
-enum { ITEM_SCALE, ITEM_MSAA, ITEM_ANISO, ITEM_ASPECT, ITEM_HUD, ITEM_FIT, ITEM_MOVIES, ITEM_SOFT, ITEM_VSYNC, ITEM_RATE, ITEM_SHADOWS, ITEM_VOLUME,
+enum { ITEM_SCALE, ITEM_MSAA, ITEM_ANISO, ITEM_ASPECT, ITEM_HUD, ITEM_FIT, ITEM_BARS, ITEM_MOVIES, ITEM_SOFT, ITEM_VSYNC, ITEM_RATE, ITEM_SHADOWS, ITEM_VOLUME,
        ITEM_FPS, ITEM_BUILDING, ITEM_VSH, ITEM_FVF, ITEM_INTERP, ITEM_LSMODE, ITEM_LSDLL, ITEM_BOX, ITEM_LOGOS, ITEM_LAUNCHER, ITEM_RUMBLE, ITEM_3D, ITEM_HRTF,
        ITEM_TOUCH, ITEM_TOUCH_SIZE, ITEM_TOUCH_ALPHA, ITEM_ABOUT, ITEM_CONTROLS, ITEM_CLOSE, ITEM_QUIT,
        /* the launcher's own */
@@ -76,17 +76,17 @@ static const int launcher_main[] = { ITEM_START, ITEM_PICK, ITEM_SLOT, ITEM_GO_D
 #ifdef __ANDROID__
 /* Always fullscreen there: no Fullscreen line; and always in step with the
  * screen (apply_vsync, renderer.c): no VSync line. */
-static const int display_game[] = { ITEM_SCALE, ITEM_MSAA, ITEM_ANISO, ITEM_ASPECT, ITEM_HUD, ITEM_FIT, ITEM_MOVIES, ITEM_SOFT, ITEM_RATE, ITEM_SHADOWS,
+static const int display_game[] = { ITEM_SCALE, ITEM_MSAA, ITEM_ANISO, ITEM_ASPECT, ITEM_HUD, ITEM_FIT, ITEM_BARS, ITEM_MOVIES, ITEM_SOFT, ITEM_RATE, ITEM_SHADOWS,
                                     ITEM_PIC_BLOOM,
                                     ITEM_GO_PICTURE, ITEM_GO_STEREO, ITEM_BACK };
-static const int display_launcher[] = { ITEM_SCALE, ITEM_MSAA, ITEM_ANISO, ITEM_ASPECT, ITEM_HUD, ITEM_FIT, ITEM_MOVIES, ITEM_SOFT,
+static const int display_launcher[] = { ITEM_SCALE, ITEM_MSAA, ITEM_ANISO, ITEM_ASPECT, ITEM_HUD, ITEM_FIT, ITEM_BARS, ITEM_MOVIES, ITEM_SOFT,
                                         ITEM_RATE, ITEM_SHADOWS, ITEM_PIC_BLOOM,
                                     ITEM_GO_PICTURE, ITEM_GO_STEREO, ITEM_BACK };
 #else
-static const int display_game[] = { ITEM_SCALE, ITEM_MSAA, ITEM_ANISO, ITEM_ASPECT, ITEM_HUD, ITEM_FIT, ITEM_MOVIES, ITEM_SOFT, ITEM_VSYNC, ITEM_RATE, ITEM_SHADOWS,
+static const int display_game[] = { ITEM_SCALE, ITEM_MSAA, ITEM_ANISO, ITEM_ASPECT, ITEM_HUD, ITEM_FIT, ITEM_BARS, ITEM_MOVIES, ITEM_SOFT, ITEM_VSYNC, ITEM_RATE, ITEM_SHADOWS,
                                     ITEM_PIC_BLOOM,
                                     ITEM_GO_PICTURE, ITEM_GO_STEREO, ITEM_BACK };
-static const int display_launcher[] = { ITEM_SCALE, ITEM_MSAA, ITEM_ANISO, ITEM_ASPECT, ITEM_HUD, ITEM_FIT, ITEM_MOVIES, ITEM_FULLSCREEN, ITEM_SOFT,
+static const int display_launcher[] = { ITEM_SCALE, ITEM_MSAA, ITEM_ANISO, ITEM_ASPECT, ITEM_HUD, ITEM_FIT, ITEM_BARS, ITEM_MOVIES, ITEM_FULLSCREEN, ITEM_SOFT,
                                         ITEM_VSYNC, ITEM_RATE, ITEM_SHADOWS, ITEM_PIC_BLOOM,
                                     ITEM_GO_PICTURE, ITEM_GO_STEREO, ITEM_BACK };
 #endif
@@ -363,7 +363,7 @@ static bool item_inactive(int item)
     if (launcher || pdo_program_active() == PDO_PROGRAM_ORTA)
         return false;
     switch (item) {
-    case ITEM_SCALE: case ITEM_ANISO: case ITEM_ASPECT: case ITEM_HUD: case ITEM_MOVIES:
+    case ITEM_SCALE: case ITEM_ANISO: case ITEM_ASPECT: case ITEM_HUD: case ITEM_BARS: case ITEM_MOVIES:
     case ITEM_SHADOWS: case ITEM_VSH: case ITEM_FVF: case ITEM_INTERP: case ITEM_BOX: case ITEM_RATE:
     case ITEM_LOGOS:
         return true;
@@ -415,6 +415,7 @@ static void change(int dir)
     case ITEM_FIT:    s->fit = (s->fit + PDO_FIT_COUNT + dir) % PDO_FIT_COUNT; break;
     case ITEM_MOVIES: s->movie_fit = (s->movie_fit + PDO_MOVIE_COUNT + dir) % PDO_MOVIE_COUNT; break;
     case ITEM_HUD:    s->hud_edges = !s->hud_edges; break;
+    case ITEM_BARS:   s->zoom_bars = !s->zoom_bars; break;
     case ITEM_SOFT:   s->soft_filter = !s->soft_filter; break;
     case ITEM_VOLUME: s->master_volume = SDL_clamp(s->master_volume + 5 * dir, 0, 100); break;
     case ITEM_BOX:    s->unlock_box = !s->unlock_box; break;
@@ -978,6 +979,7 @@ static float value_of(int item, char *v, size_t n)
     case ITEM_ASPECT: snprintf(v, n, "%s", pdo_aspect_name(s->aspect)); break;
     case ITEM_FIT:    snprintf(v, n, "%s", fits[s->fit]); break;
     case ITEM_HUD:    snprintf(v, n, "%s", s->hud_edges ? "Edges" : "Centered"); break;
+    case ITEM_BARS:   snprintf(v, n, "%s", s->zoom_bars ? "Zoomed off" : "Shown"); break;
     case ITEM_MOVIES: {
         static const char *mfits[PDO_MOVIE_COUNT] = { "Original", "Bars", "Stretch", "Zoom" };
         snprintf(v, n, "%s", mfits[s->movie_fit]);
@@ -1093,6 +1095,7 @@ static const char *label_of(int item)
     case ITEM_FIT:    return "Fit to window";
     case ITEM_MOVIES: return "Movies";
     case ITEM_HUD:    return "HUD";
+    case ITEM_BARS:   return "Black bars";
     case ITEM_SOFT:   return "TV softening";
     case ITEM_FPS:    return "Show FPS";
     case ITEM_BUILDING: return "Shader note";
@@ -1165,6 +1168,7 @@ static const char *help_of(int item)
         return pdo_widescreen_needs_restart() ? "Restart to switch 4:3/wide." : "Wider shows more to the sides.";
     case ITEM_FIT:    return "Bars, stretched or zoomed.";
     case ITEM_HUD:    return "21:9: HUD centered or at edges.";
+    case ITEM_BARS:   return "Zoom 7% past the game's top and bottom bars.";
     case ITEM_MOVIES: {
         static const char *helps[PDO_MOVIE_COUNT] = { "As the game frames it.", "The whole film, its own shape.",
                                                       "Film stretched to the window.", "Film fills; edges cut off." };
