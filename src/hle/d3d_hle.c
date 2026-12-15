@@ -2361,14 +2361,14 @@ static bool timed_fvf(uint32_t fvf, uint32_t base, uint32_t stride, uint32_t fir
     return ok;
 }
 
-/* On a screen wider than 16:9 (21:9, src/guest/widescreen.c): whether this
+/* On a screen other than 16:9 (21:9, 16:10; src/guest/widescreen.c): whether this
  * draw is a sprite of the game's HUD routine -- the screen-space sprites of
  * the HUD, menus and story text, all drawn from one routine (the draw
  * returning to 0x0006A24B, from the batch 0x0006A340) -- and if so the
  * bounds of its vertices, in the game's pixels. */
 static bool hud_sprite(uint32_t base, uint32_t stride, uint32_t first, uint32_t count, float box[4])
 {
-    if (!count || !pdo_widescreen_active() || pdo_widescreen_ratio() <= 16.0f / 9.0f + 0.01f)
+    if (!count || !pdo_widescreen_active() || SDL_fabsf(pdo_widescreen_ratio() - 16.0f / 9.0f) <= 0.01f)
         return false;
     if (MEM32(g_esp) != PROG_VA(0x0006A24Bu, 0) || (st.vshader & 1) || (st.vshader & 0x00E) != 0x004)
         return false;
@@ -2398,8 +2398,12 @@ static bool hud_sprite(uint32_t base, uint32_t stride, uint32_t first, uint32_t 
  * and so does all of a menu's or a cutscene's frame (hud_menu). A
  * sprite as wide as the screen (a background) is left as it is. Things
  * placed by the camera (the reticle, lock-on marks) are not sprites of the
- * routine. The factor in *k (1: none) and the point it is about, in
- * normalised x (-1 left, 0 middle, 1 right), in *anchor. */
+ * routine. On a narrower screen (16:10) the sprites come out narrow
+ * instead and are widened back (k over 1), each about the edge it is
+ * near as with Edges, at any height (about the middle they would be
+ * pushed off the screen), menus and story text about the middle. The
+ * factor in *k (1: none) and the point it is about, in normalised x (-1
+ * left, 0 middle, 1 right), in *anchor. */
 static void hud_squeeze(uint32_t base, uint32_t stride, uint32_t first, uint32_t count, float *k, float *anchor)
 {
     float b[4], w3;
@@ -2423,7 +2427,8 @@ static void hud_squeeze(uint32_t base, uint32_t stride, uint32_t first, uint32_t
         return;                 /* as wide as the screen */
     }
     *k = (16.0f / 9.0f) / pdo_widescreen_ratio();
-    if (pdo_settings_get()->hud_edges && !hud_menu() &&
+    if (*k > 1.0f ? !hud_menu() :
+        pdo_settings_get()->hud_edges && !hud_menu() &&
         (b[3] <= (float)rth / 3.0f || b[1] >= 2.0f * (float)rth / 3.0f)) {
         w3 = (float)rtw / 3.0f;
         if (b[0] < w3 && b[2] <= 2.0f * w3)
@@ -2497,8 +2502,8 @@ static bool cutscene_bars(uint32_t base, uint32_t stride, uint32_t first, uint32
     float q[2][4], b[4];    /* each quad's x0, y0, x1, y1 */
     int rtw, rth;
 
-    if (count != 8 || !hud_sprite(base, stride, first, count, b))
-        return false;
+    if (count != 8 || pdo_widescreen_ratio() < 16.0f / 9.0f || !hud_sprite(base, stride, first, count, b))
+        return false;   /* (on a narrower screen they are the film's own frame, as at 16:9) */
     target_size(&rtw, &rth);
     for (int k = 0; k < 2; k++) {
         for (uint32_t i = 0; i < 4; i++) {

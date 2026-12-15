@@ -1,5 +1,5 @@
 /*
- * Widescreen: Panzer Dragoon Orta's own 16:9 mode, and 21:9.
+ * Widescreen: Panzer Dragoon Orta's own 16:9 mode, 21:9 and 16:10.
  *
  * The display setup (0x0003D020) asks the game's display object (at
  * 0x0041A06C) for its video mode, query 15, and with bit 8 of the answer
@@ -12,9 +12,11 @@
  *
  * 21:9 widens the view further after the setup (sub_0003D020 below); the
  * HUD is squeezed back and the cutscene bars dropped in d3d_hle.c
- * (hud_squeeze, cutscene_bars). 16:9 and 21:9 switch at the next frame;
- * 4:3 and widescreen only at the next start, as the game sets that up
- * once.
+ * (hud_squeeze, cutscene_bars). 16:10 (the Steam Deck) narrows it the same
+ * way: as much is seen up and down, less to the sides, and the HUD's
+ * pieces are widened back, each about the edge it is near. 16:10, 16:9 and
+ * 21:9 switch at the next frame; 4:3 and widescreen only at the next
+ * start, as the game sets that up once.
  */
 
 #include <SDL3/SDL.h>
@@ -26,7 +28,7 @@
 static bool active;     /* the game was told widescreen, at its setup */
 static bool set_up;     /* its display setup has run: 4:3 or widescreen is fixed from here */
 static float view_169;  /* the view's aspect value the game chose for 16:9 (0x00342724) */
-static int view_aspect = PDO_ASPECT_16_9;   /* what the view is set to now: 16:9 or 21:9 */
+static int view_aspect = PDO_ASPECT_16_9;   /* what the view is set to now: 16:9, 21:9 or 16:10 */
 
 bool pdo_widescreen_active(void)
 {
@@ -45,7 +47,7 @@ float pdo_widescreen_ratio(void)
 {
     if (!active)
         return 4.0f / 3.0f;
-    return view_aspect == PDO_ASPECT_21_9 ? 64.0f / 27.0f : 16.0f / 9.0f;
+    return view_aspect == PDO_ASPECT_21_9 ? 64.0f / 27.0f : view_aspect == PDO_ASPECT_16_10 ? 1.6f : 16.0f / 9.0f;
 }
 
 /* The display object's query (this, id, arg; ret 0xC): id 15 returns its
@@ -101,9 +103,11 @@ static void apply_view_aspect(int aspect)
 
     if (aspect == PDO_ASPECT_21_9)
         v *= (64.0f / 27.0f) / (16.0f / 9.0f);
+    else if (aspect == PDO_ASPECT_16_10)
+        v *= 1.6f / (16.0f / 9.0f);
     set_view_aspect(v);
     view_aspect = aspect;
-    SDL_Log("widescreen: %s, the view's aspect value %g", aspect == PDO_ASPECT_21_9 ? "21:9" : "16:9", v);
+    SDL_Log("widescreen: %s, the view's aspect value %g", pdo_aspect_name(aspect), v);
 }
 
 /* The display setup (0x0003D020, once at start): with bit 8 it keeps the
@@ -120,11 +124,11 @@ void sub_0003D020(void)
         return;
     view_169 = MEMF(0x00342724);
     view_aspect = PDO_ASPECT_16_9;
-    if (pdo_settings_get()->aspect == PDO_ASPECT_21_9)
-        apply_view_aspect(PDO_ASPECT_21_9);
+    if (pdo_settings_get()->aspect == PDO_ASPECT_21_9 || pdo_settings_get()->aspect == PDO_ASPECT_16_10)
+        apply_view_aspect(pdo_settings_get()->aspect);
 }
 
-/* Each frame (from Swap, on the game thread): the menu's 16:9 or 21:9,
+/* Each frame (from Swap, on the game thread): the menu's 16:9, 21:9 or 16:10,
  * when it differs from the view's. 4:3 in a widescreen game (or the other
  * way) waits for a restart: the game lays its screen out for one or the
  * other at its setup. */

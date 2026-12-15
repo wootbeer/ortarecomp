@@ -9,6 +9,15 @@
   eye's picture is made from the finished frame and its depth, so the game
   still draws once; the HUD stays at screen depth. Anti-aliasing is off
   while it is on. From Concept of Love.
+- Aspect ratio 16:10 (Options > Display > Aspect ratio), for the Steam Deck
+  and 16:10 monitors: the game's 16:9 mode with the view narrowed to fill
+  the screen (as much seen up and down, a little less to the sides), the
+  HUD's pieces kept their shape at the edges. Cutscenes keep the game's
+  bars, as at 16:9.
+- Display > Black bars: Zoom zooms the picture 7% so the thin black
+  bars the game draws above and below its view in play are off the screen
+  (as much is cut at the sides; the HUD stays inside). Off by default;
+  not for movies or pd1.
 
 ### Fixed
 

@@ -257,13 +257,16 @@ static bool load_setting(pdo_config *cfg, const char *line, const char *value)
             int m = SDL_atoi(value);
             settings.msaa = m >= 8 ? 8 : m >= 4 ? 4 : m >= 2 ? 2 : 1;
         } else if (strcmp(line, "aspect") == 0) {
-            settings.aspect = strcmp(value, "16:9") == 0   ? PDO_ASPECT_16_9
-                            : strcmp(value, "21:9") == 0 ? PDO_ASPECT_21_9
-                                                          : PDO_ASPECT_4_3;
+            settings.aspect = strcmp(value, "16:9") == 0    ? PDO_ASPECT_16_9
+                            : strcmp(value, "21:9") == 0  ? PDO_ASPECT_21_9
+                            : strcmp(value, "16:10") == 0 ? PDO_ASPECT_16_10
+                                                           : PDO_ASPECT_4_3;
             if (strcmp(value, "stretch") == 0)     /* a file from before the fit setting */
                 settings.fit = PDO_FIT_STRETCH;
         } else if (strcmp(line, "hud_edges") == 0)
             settings.hud_edges = SDL_atoi(value) != 0;
+        else if (strcmp(line, "zoom_bars") == 0)
+            settings.zoom_bars = SDL_atoi(value) != 0;
         else if (strcmp(line, "movie_fit") == 0)
             settings.movie_fit = strcmp(value, "stretch") == 0    ? PDO_MOVIE_STRETCH
                                : strcmp(value, "zoom") == 0       ? PDO_MOVIE_ZOOM
@@ -384,6 +387,7 @@ static int config_text(const pdo_config *cfg, char *text, size_t cap)
                  "fit=%s\n"
                  "movie_fit=%s\n"
                  "hud_edges=%d\n"
+                 "zoom_bars=%d\n"
                  "soft_filter=%d\n"
                  "master_volume=%d\n"
                  "show_fps=%d\n"
@@ -427,11 +431,12 @@ static int config_text(const pdo_config *cfg, char *text, size_t cap)
                  "stereo_depth=%d\n"
                  "stereo_pop=%d\n",
                  cfg->game_dir, settings.render_scale2 / 2.0, settings.msaa,
-                 settings.aspect == PDO_ASPECT_16_9 ? "16:9" : settings.aspect == PDO_ASPECT_21_9 ? "21:9" : "4:3",
+                 pdo_aspect_name(settings.aspect),
                  settings.fit == PDO_FIT_STRETCH ? "stretch" : settings.fit == PDO_FIT_ZOOM ? "zoom" : "bars",
                  settings.movie_fit == PDO_MOVIE_STRETCH ? "stretch" : settings.movie_fit == PDO_MOVIE_ZOOM ? "zoom"
                  : settings.movie_fit == PDO_MOVIE_BARS ? "bars" : "original",
                  settings.hud_edges,
+                 settings.zoom_bars,
                  settings.soft_filter,
                  settings.master_volume, settings.show_fps, settings.show_building, settings.gpu_vertex,
                  settings.gpu_fixed, settings.frame_interp, settings.anisotropy, settings.bloom == 2 ? "high" : settings.bloom == 1 ? "low" : "off",
@@ -617,11 +622,12 @@ void pdo_settings_log(void)
     char line[512];
     const pdo_settings *s = pdo_settings_get();
     snprintf(line, sizeof line, "%gx, msaa %d, fxaa %d, anisotropy %d, bloom %d, frame interp %d, vertex programs on %s, "
-             "fixed function on %s, aspect %s%s, frame rate %d, save file %d, mouse aim %s %d%%%s, 3D %s %d %d",
+             "fixed function on %s, aspect %s%s%s, frame rate %d, save file %d, mouse aim %s %d%%%s, 3D %s %d %d",
              s->render_scale2 / 2.0, s->msaa, s->fxaa,
              s->anisotropy, s->bloom, s->frame_interp, s->gpu_vertex ? "GPU" : "CPU", s->gpu_fixed ? "GPU" : "CPU",
-             s->aspect == PDO_ASPECT_16_9 ? "16:9" : s->aspect == PDO_ASPECT_21_9 ? "21:9" : "4:3",
+             pdo_aspect_name(s->aspect),
              s->aspect == PDO_ASPECT_21_9 ? (s->hud_edges ? " (HUD edges)" : " (HUD centered)") : "",
+             s->zoom_bars ? ", zoomed past the bars" : "",
              s->fps30 ? 30 : 60, s->save_slot,
              s->mouse_aim == PDO_MOUSE_OFF ? "off" : s->mouse_aim == PDO_MOUSE_LIGHTGUN ? "lightgun" : "relative",
              s->mouse_speed, s->dual_stick ? ", dual-stick" : "",

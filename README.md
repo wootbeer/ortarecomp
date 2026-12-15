@@ -19,10 +19,12 @@ Available for Windows, Linux / Steam Deck and Android (preview).
 
 - **Higher resolutions:** render at 1x to 8x the original resolution (8x is
   5120x3840).
-- **Widescreen:** the game's own 16:9 mode, the original 4:3, or 21:9
+- **Widescreen:** the game's own 16:9 mode, the original 4:3, 16:10 (Steam
+  Deck: the screen filled, a little less to the sides), or 21:9
   ultrawide: a wider view, the HUD in its 16:9 layout or out at the
   screen's edges, and real-time cutscenes filling the screen without the
-  game's black bars. Bars, stretch or zoom to fit any window or screen.
+  game's black bars. Bars, stretch or zoom to fit any window or screen,
+  and an option to zoom the game's thin bars in play off the screen.
   Movies can be shown at their own shape without the game's black bars,
   subtitles kept.
 - **Anti-aliasing:** MSAA up to 8x, or FXAA; anisotropic texture filtering
@@ -168,7 +170,7 @@ Known:
   picture, so most Display options do not change it.
 - USA version only.
 - Switching between 4:3 and widescreen takes effect the next time the game
-  starts (16:9 and 21:9 switch at once).
+  starts (16:10, 16:9 and 21:9 switch at once).
 
 Else:
 - Please see the "Issues" section in GitHub.

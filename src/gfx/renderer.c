@@ -672,6 +672,7 @@ static bool movie_only(const frame_data *f, float r[4], float cap[4], bool *has_
  * was drawn: the window pass also runs under the options menu, after the
  * game has moved on to recording the next frame. */
 static bool shown_movie, shown_cap;
+static bool movie_frame;        /* the frame is a movie's (shown_movie, before 3D turns it off) */
 static float shown_movie_rect[4], shown_cap_rect[4];
 
 int32_t pdo_gfx_vsh_program(const uint32_t *code, uint32_t count)
@@ -5946,6 +5947,18 @@ static void present_to_window(SDL_GPUCommandBuffer *cmd)
             vp.x = SDL_floorf((sw - vp.w) / 2);
             vp.y = SDL_floorf((sh - vp.h) / 2);
         }
+        if (!movie_frame && st->zoom_bars && pdo_program_active() == PDO_PROGRAM_ORTA) {
+            /* Display > Black bars: Orta draws 16 of 480 lines of black
+             * above and below its view in play (its scene is rendered 360
+             * of 384 lines tall), nothing under them: the picture zoomed
+             * about its middle by 480/448 puts them off the window, and as
+             * much off the sides (the HUD sits inside that). Not movies. */
+            float zb = 480.0f / 448.0f, cx = vp.x + vp.w / 2, cy = vp.y + vp.h / 2;
+            vp.w = SDL_floorf(vp.w * zb);
+            vp.h = SDL_floorf(vp.h * zb);
+            vp.x = SDL_floorf(cx - vp.w / 2);
+            vp.y = SDL_floorf(cy - vp.h / 2);
+        }
         vp.max_depth = 1.0f;
         game_vp = vp;                   /* where the pointer is on the picture (lightgun aim) */
         game_fw = (float)frame_w;
@@ -7766,6 +7779,7 @@ static void draw_frame_main(frame_data *f, frame_data *prev, float t)
     P = prev;
     blend = t;
     shown_movie = movie_only(f, shown_movie_rect, shown_cap_rect, &shown_cap);
+    movie_frame = shown_movie;
     if (pdo_settings_get()->stereo != PDO_STEREO_OFF)
         shown_movie = false;    /* 3D: a movie as the game frames it, flat in each eye (stereo_pass) */
     if (f->gamma_new) {
