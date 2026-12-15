@@ -876,8 +876,6 @@ void pdo_vsh_spec_quit(void) {}
 
 bool pdo_fs_spec_enabled(void) { return false; }
 
-uint64_t pdo_vsh_comp_key(uint64_t vkey) { return vkey ^ 1; }
-
 int pdo_vsh_comp_get(uint64_t vkey, const uint32_t *code, uint32_t count, const uint32_t **spv, size_t *bytes)
 {
     (void)vkey; (void)code; (void)count; (void)spv; (void)bytes;
