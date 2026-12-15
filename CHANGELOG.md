@@ -14,7 +14,7 @@
   the screen (as much seen up and down, a little less to the sides), the
   HUD's pieces kept their shape at the edges. Cutscenes keep the game's
   bars, as at 16:9.
-- Display > Black bars: Zoomed off zooms the picture 7% so the thin black
+- Display > Black bars: Zoom zooms the picture 7% so the thin black
   bars the game draws above and below its view in play are off the screen
   (as much is cut at the sides; the HUD stays inside). Off by default;
   not for movies or pd1.
