@@ -15,17 +15,23 @@
 // st0: x mode (1 side by side, 2 side by side for VR, 3 red/cyan), y the
 // separation (of the width), z convergence (times the distance at the
 // picture's middle), w reversed depth (1); st1: x and y the depth terms
-// (z_ndc = x + y / w, w the distance), z the scene snapshot is there (1),
-// w a texel's width; st2: where the view is on the screen (x0 y0 x1 y1, of
+// (z_ndc = x + y / w, w the distance), z the scene snapshot is there (1);
+// st2: where the view is on the screen (x0 y0 x1 y1, of
 // the frame), st3: the part of its target it is drawn in (x0 y0 x1 y1), to
-// read its depth there. Mode + 10 (PDO_STEREO_DEBUG): what is flat in
-// magenta, the rest by its depth (near dark, far light).
+// read its depth there. st1.w: 1 to take the screen's plane from conv_tex.
+// Mode 20 and 21 draw conv_tex's next value instead (one pixel): the
+// distance found this frame, eased towards from the one before by st1.w
+// (21: taken at once), so that something passing near the middle does not
+// move the whole picture sideways at once and back. Mode + 10
+// (PDO_STEREO_DEBUG): what is flat in magenta, the rest by its depth (near
+// dark, far light).
 layout(location = 0) in vec2 v_uv;
 layout(location = 0) out vec4 out_color;
 layout(set = 2, binding = 0) uniform sampler2D src;
 layout(set = 2, binding = 1) uniform sampler2D depth_tex;
 layout(set = 2, binding = 2) uniform sampler2D final_tex;
 layout(set = 2, binding = 3) uniform sampler2D scene_tex;
+layout(set = 2, binding = 4) uniform sampler2D conv_tex;    // the screen's plane, eased (1x1)
 layout(set = 3, binding = 0) uniform Stereo { vec4 st0; vec4 st1; vec4 st2; vec4 st3; };
 
 float view_z(float d)
@@ -101,7 +107,14 @@ void main()
                     z2 = z;
             }
         }
-    conv_z = z2 < 1e9 ? z2 * st0.z : z1 < 1e9 ? z1 * st0.z : 1e9;
+    float found = z2 < 1e9 ? z2 : z1 < 1e9 ? z1 : 1e9;
+    if (st0.x > 19.5) {         // conv_tex's next value
+        float prev = texture(conv_tex, vec2(0.5)).r;
+        float next = st0.x > 20.5 || !(prev > 0.0) ? found : exp(mix(log(prev), log(found), st1.w));
+        out_color = vec4(next, 0.0, 0.0, 1.0);
+        return;
+    }
+    conv_z = (st1.w > 0.5 ? texture(conv_tex, vec2(0.5)).r : found) * st0.z;
 
     int mode = int(st0.x + 0.5);
     if (mode >= 10) {   // PDO_STEREO_DEBUG

@@ -135,6 +135,16 @@ static SDL_GPUShader *stereo_fs;
 static SDL_GPUTexture *scene_snap, *stereo_src;
 static Uint32 stereo_w, stereo_h;
 static bool stereo_failed, scene_snapped, frame_depth_sampled, stereo_targets;
+/* The screen's plane (the distance seen at the picture's middle), eased
+ * from frame to frame in conv_tex[conv_cur], 1x1: a jump of it moved the
+ * whole picture sideways for a moment and back. conv_pipeline draws the
+ * next value into the other one; none (the format cannot be drawn to): the
+ * plane is found again each frame. */
+static SDL_GPUGraphicsPipeline *conv_pipeline;
+static SDL_GPUTexture *conv_tex[2];
+static int conv_cur;
+static bool conv_failed, conv_have;
+static Uint64 conv_ns;
 
 static const char *shot_dir;
 static int shot_every = 1;
@@ -4524,6 +4534,81 @@ static SDL_GPURenderPass *begin_snap_pass(SDL_GPUCommandBuffer *cmd)
     return SDL_BeginGPURenderPass(cmd, &ct, 1, &dt);
 }
 
+/* The screen's plane for this frame into conv_tex[conv_cur] (stereo.frag,
+ * mode 20/21), from the one before, eased with a time constant of a third
+ * of a second, so that it does not depend on the frame rate. Only from a
+ * frame with the view found in it (else all of it is flat anyway): the
+ * last value is kept. false: no eased plane (stereo.frag finds it). */
+static bool stereo_conv(SDL_GPUCommandBuffer *cmd, SDL_GPUTextureSamplerBinding tsb[5], const float u[16])
+{
+    SDL_GPUColorTargetInfo ct;
+    SDL_GPURenderPass *pass;
+    Uint64 now = SDL_GetTicksNS();
+    float dt, cu[16];
+
+    if (conv_failed)
+        return false;
+    if (!conv_pipeline) {
+        SDL_GPUColorTargetDescription cd;
+        SDL_GPUGraphicsPipelineCreateInfo pi;
+        SDL_GPUTextureCreateInfo ti;
+
+        if (!SDL_GPUTextureSupportsFormat(dev, SDL_GPU_TEXTUREFORMAT_R32_FLOAT, SDL_GPU_TEXTURETYPE_2D,
+                                          SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET)) {
+            SDL_Log("gfx: 3D: the screen's plane is not eased (no float target)");
+            conv_failed = true;
+            return false;
+        }
+        SDL_zero(ti);
+        ti.type = SDL_GPU_TEXTURETYPE_2D;
+        ti.format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
+        ti.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+        ti.width = ti.height = 1;
+        ti.layer_count_or_depth = 1;
+        ti.num_levels = 1;
+        conv_tex[0] = SDL_CreateGPUTexture(dev, &ti);
+        conv_tex[1] = SDL_CreateGPUTexture(dev, &ti);
+        SDL_zero(cd);
+        cd.format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
+        SDL_zero(pi);
+        pi.vertex_shader = screen_vs;
+        pi.fragment_shader = stereo_fs;
+        pi.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+        pi.target_info.color_target_descriptions = &cd;
+        pi.target_info.num_color_targets = 1;
+        conv_pipeline = conv_tex[0] && conv_tex[1] ? create_pipeline(&pi) : NULL;
+        if (!conv_pipeline) {
+            SDL_Log("gfx: 3D: the screen's plane is not eased (%s)", SDL_GetError());
+            conv_failed = true;
+            return false;
+        }
+    }
+    if (!scene_snapped)
+        return conv_have;
+    dt = conv_ns ? (float)(now - conv_ns) * 1e-9f : 0.0f;
+    conv_ns = now;
+    memcpy(cu, u, sizeof cu);
+    cu[0] = conv_have ? 20.0f : 21.0f;
+    cu[7] = 1.0f - SDL_expf(-SDL_clamp(dt, 0.0f, 0.25f) / 0.33f);
+    SDL_zero(ct);
+    ct.texture = conv_tex[conv_cur ^ 1];
+    ct.load_op = SDL_GPU_LOADOP_DONT_CARE;
+    ct.store_op = SDL_GPU_STOREOP_STORE;
+    pass = SDL_BeginGPURenderPass(cmd, &ct, 1, NULL);
+    if (!pass)
+        return conv_have;
+    tsb[4].texture = conv_tex[conv_cur];    /* the one before (21: not read) */
+    tsb[4].sampler = nearest;
+    SDL_BindGPUGraphicsPipeline(pass, conv_pipeline);
+    SDL_BindGPUFragmentSamplers(pass, 0, tsb, 5);
+    SDL_PushGPUFragmentUniformData(cmd, 0, cu, sizeof cu);
+    SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+    SDL_EndGPURenderPass(pass);
+    conv_cur ^= 1;
+    conv_have = true;
+    return true;
+}
+
 /* output -> stereo_src -> (the eyes) -> output. */
 static void stereo_pass(SDL_GPUCommandBuffer *cmd, int mode)
 {
@@ -4531,7 +4616,7 @@ static void stereo_pass(SDL_GPUCommandBuffer *cmd, int mode)
     static const float convs[3] = { 0.5f, 1.0f, 2.0f };
     const pdo_settings *st = pdo_settings_get();
     SDL_GPUColorTargetInfo ct;
-    SDL_GPUTextureSamplerBinding tsb[4];
+    SDL_GPUTextureSamplerBinding tsb[5];
     SDL_GPURenderPass *pass;
     float u[16], terms[2];
     bool have;
@@ -4542,7 +4627,7 @@ static void stereo_pass(SDL_GPUCommandBuffer *cmd, int mode)
         SDL_GPUColorTargetDescription cd;
         SDL_GPUGraphicsPipelineCreateInfo pi;
 
-        stereo_fs = make_shader(stereo_frag_spv, sizeof stereo_frag_spv, SDL_GPU_SHADERSTAGE_FRAGMENT, 4, 1);
+        stereo_fs = make_shader(stereo_frag_spv, sizeof stereo_frag_spv, SDL_GPU_SHADERSTAGE_FRAGMENT, 5, 1);
         SDL_zero(cd);
         cd.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
         SDL_zero(pi);
@@ -4583,17 +4668,9 @@ static void stereo_pass(SDL_GPUCommandBuffer *cmd, int mode)
     u[4] = terms[0];
     u[5] = terms[1];
     u[6] = scene_snapped ? 1.0f : 0.0f;
-    u[7] = 1.0f / (float)stereo_w;
+    u[7] = 0.0f;
     memcpy(&u[8], stereo_rect, sizeof stereo_rect);
     memcpy(&u[12], stereo_vrect, sizeof stereo_vrect);
-    SDL_zero(ct);
-    ct.texture = output;
-    ct.load_op = SDL_GPU_LOADOP_DONT_CARE;
-    ct.store_op = SDL_GPU_STOREOP_STORE;
-    pass = SDL_BeginGPURenderPass(cmd, &ct, 1, NULL);
-    if (!pass)
-        return;
-    SDL_BindGPUGraphicsPipeline(pass, stereo_pipeline);
     tsb[0].texture = stereo_src;
     tsb[0].sampler = linear;
     tsb[1].texture = scene_snapped && stereo_depth_tex ? stereo_depth_tex : frame_depth;
@@ -4602,7 +4679,21 @@ static void stereo_pass(SDL_GPUCommandBuffer *cmd, int mode)
     tsb[2].sampler = nearest;
     tsb[3].texture = scene_snap;
     tsb[3].sampler = nearest;
-    SDL_BindGPUFragmentSamplers(pass, 0, tsb, 4);
+    tsb[4].texture = stereo_src;    /* none: not read */
+    tsb[4].sampler = nearest;
+    if (stereo_conv(cmd, tsb, u)) {
+        u[7] = 1.0f;
+        tsb[4].texture = conv_tex[conv_cur];
+    }
+    SDL_zero(ct);
+    ct.texture = output;
+    ct.load_op = SDL_GPU_LOADOP_DONT_CARE;
+    ct.store_op = SDL_GPU_STOREOP_STORE;
+    pass = SDL_BeginGPURenderPass(cmd, &ct, 1, NULL);
+    if (!pass)
+        return;
+    SDL_BindGPUGraphicsPipeline(pass, stereo_pipeline);
+    SDL_BindGPUFragmentSamplers(pass, 0, tsb, 5);
     SDL_PushGPUFragmentUniformData(cmd, 0, u, sizeof u);
     SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
     SDL_EndGPURenderPass(pass);

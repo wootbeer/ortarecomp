@@ -129,7 +129,7 @@ offsets and the nearest game function (`sub_XXXXXXXX`), no symbols needed.
    aim update (src/guest/mouse_aim.c); RT is A, LT is Y.
    pd1 mouse aim: tried and not kept; what was learnt is in
    docs/orta-facts.md (pd1's input). pd1's mouse tilts the stick.
-9. Stereoscopic 3D (experimental, Display > 3D; from Concept of Love):
+9. Stereoscopic 3D (experimental, Display > 3D / VR; from Concept of Love):
    `shaders/stereo.frag` makes each eye from the finished picture and the
    3D view's depth. Orta draws the view in its 512x384 target and stretches
    it: renderer.c `stereo_find_view` picks the target with the most 3D
@@ -140,7 +140,8 @@ offsets and the nearest game function (`sub_XXXXXXXX`), no symbols needed.
    the view's last solid draw (a see-through shell writes depth over all
    later). `PDO_STEREO_DEBUG=1` shows what is flat (magenta) and the depth;
    seen right in episode 1. Screen plane: second nearest of a grid at the
-   middle (the dragon). Next: judge red/cyan and side by side by eye.
+   middle (the dragon), eased over
+   ~1/3 s in a 1x1 float target (`stereo_conv`). Next: judge red/cyan and side by side by eye.
 
 ## Testing
 

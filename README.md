@@ -35,7 +35,7 @@ Available for Windows, Linux / Steam Deck and Android (preview).
   look, optional TV softening, and bloom (Low or High) that leaves the HUD
   alone.
 - **Stereoscopic 3D (experimental):** side by side, side by side for VR
-  headsets, or red/cyan glasses (Display > 3D), with adjustable depth and
+  headsets, or red/cyan glasses (Display > 3D / VR), with adjustable depth and
   pop-out; the HUD stays at screen depth. Anti-aliasing is off while it is
   on.
 - **Sound:** 3D positional audio through HRTF filters, on

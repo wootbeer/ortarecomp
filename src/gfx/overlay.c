@@ -48,16 +48,17 @@ enum { ITEM_SCALE, ITEM_MSAA, ITEM_ANISO, ITEM_ASPECT, ITEM_HUD, ITEM_FIT, ITEM_
        /* Picture (present.frag) */
        ITEM_PIC_LOOK, ITEM_PIC_BLOOM, ITEM_PIC_BRIGHT, ITEM_PIC_CONTRAST, ITEM_PIC_GAMMA, ITEM_PIC_SAT, ITEM_PIC_RESET,
        /* links to the pages, and back */
-       ITEM_GO_DISPLAY, ITEM_GO_PICTURE, ITEM_GO_SOUND, ITEM_GO_GAMEPLAY, ITEM_GO_ADVANCED, ITEM_GO_TOUCH, ITEM_BACK,
+       ITEM_GO_DISPLAY, ITEM_GO_PICTURE, ITEM_GO_SOUND, ITEM_GO_GAMEPLAY, ITEM_GO_ADVANCED, ITEM_GO_TOUCH, ITEM_GO_STEREO, ITEM_BACK,
        /* stereoscopic 3D (shaders/stereo.frag) */
        ITEM_STEREO, ITEM_STEREO_DEPTH, ITEM_STEREO_POP,
        ITEM_COUNT };
 
 /* The menu is pages: a short main list (the game's, or the launcher's
  * before the game starts) of links, and a page per subject. */
-enum { PAGE_MAIN, PAGE_DISPLAY, PAGE_PICTURE, PAGE_SOUND, PAGE_GAMEPLAY, PAGE_ADVANCED, PAGE_TOUCH, PAGE_COUNT };
+enum { PAGE_MAIN, PAGE_DISPLAY, PAGE_PICTURE, PAGE_SOUND, PAGE_GAMEPLAY, PAGE_ADVANCED, PAGE_TOUCH, PAGE_STEREO,
+       PAGE_COUNT };
 static const char *page_names[PAGE_COUNT] = { "OPTIONS", "DISPLAY", "PICTURE", "SOUND", "GAMEPLAY", "ADVANCED",
-                                              "TOUCH" };
+                                              "TOUCH", "3D" };
 
 #ifdef __ANDROID__
 /* Touch controls, a page of their own under Controls. */
@@ -76,19 +77,21 @@ static const int launcher_main[] = { ITEM_START, ITEM_PICK, ITEM_SLOT, ITEM_GO_D
 /* Always fullscreen there: no Fullscreen line; and always in step with the
  * screen (apply_vsync, renderer.c): no VSync line. */
 static const int display_game[] = { ITEM_SCALE, ITEM_MSAA, ITEM_ANISO, ITEM_ASPECT, ITEM_HUD, ITEM_FIT, ITEM_MOVIES, ITEM_SOFT, ITEM_RATE, ITEM_SHADOWS,
-                                    ITEM_PIC_BLOOM, ITEM_STEREO, ITEM_STEREO_DEPTH, ITEM_STEREO_POP,
-                                    ITEM_GO_PICTURE, ITEM_BACK };
+                                    ITEM_PIC_BLOOM,
+                                    ITEM_GO_PICTURE, ITEM_GO_STEREO, ITEM_BACK };
 static const int display_launcher[] = { ITEM_SCALE, ITEM_MSAA, ITEM_ANISO, ITEM_ASPECT, ITEM_HUD, ITEM_FIT, ITEM_MOVIES, ITEM_SOFT,
-                                        ITEM_RATE, ITEM_SHADOWS, ITEM_PIC_BLOOM, ITEM_STEREO, ITEM_STEREO_DEPTH, ITEM_STEREO_POP,
-                                    ITEM_GO_PICTURE, ITEM_BACK };
+                                        ITEM_RATE, ITEM_SHADOWS, ITEM_PIC_BLOOM,
+                                    ITEM_GO_PICTURE, ITEM_GO_STEREO, ITEM_BACK };
 #else
 static const int display_game[] = { ITEM_SCALE, ITEM_MSAA, ITEM_ANISO, ITEM_ASPECT, ITEM_HUD, ITEM_FIT, ITEM_MOVIES, ITEM_SOFT, ITEM_VSYNC, ITEM_RATE, ITEM_SHADOWS,
-                                    ITEM_PIC_BLOOM, ITEM_STEREO, ITEM_STEREO_DEPTH, ITEM_STEREO_POP,
-                                    ITEM_GO_PICTURE, ITEM_BACK };
+                                    ITEM_PIC_BLOOM,
+                                    ITEM_GO_PICTURE, ITEM_GO_STEREO, ITEM_BACK };
 static const int display_launcher[] = { ITEM_SCALE, ITEM_MSAA, ITEM_ANISO, ITEM_ASPECT, ITEM_HUD, ITEM_FIT, ITEM_MOVIES, ITEM_FULLSCREEN, ITEM_SOFT,
-                                        ITEM_VSYNC, ITEM_RATE, ITEM_SHADOWS, ITEM_PIC_BLOOM, ITEM_STEREO, ITEM_STEREO_DEPTH, ITEM_STEREO_POP,
-                                    ITEM_GO_PICTURE, ITEM_BACK };
+                                        ITEM_VSYNC, ITEM_RATE, ITEM_SHADOWS, ITEM_PIC_BLOOM,
+                                    ITEM_GO_PICTURE, ITEM_GO_STEREO, ITEM_BACK };
 #endif
+/* 3D is a page under Display too. */
+static const int stereo_items[] = { ITEM_STEREO, ITEM_STEREO_DEPTH, ITEM_STEREO_POP, ITEM_BACK };
 static const int picture_items[] = { ITEM_PIC_LOOK, ITEM_PIC_BRIGHT, ITEM_PIC_CONTRAST, ITEM_PIC_GAMMA, ITEM_PIC_SAT,
                                      ITEM_PIC_RESET, ITEM_BACK };
 static const int sound_items[] = { ITEM_VOLUME, ITEM_3D, ITEM_HRTF, ITEM_BACK };
@@ -118,6 +121,7 @@ static const int *page_items(int *n)
     switch (page) {
     case PAGE_DISPLAY:  return launcher ? PAGE_OF(display_launcher) : PAGE_OF(display_game);
     case PAGE_PICTURE:  return PAGE_OF(picture_items);
+    case PAGE_STEREO:   return PAGE_OF(stereo_items);
     case PAGE_SOUND:    return PAGE_OF(sound_items);
     case PAGE_GAMEPLAY: return PAGE_OF(gameplay_items);
     case PAGE_ADVANCED: return launcher ? PAGE_OF(advanced_launcher) : PAGE_OF(advanced_game);
@@ -337,9 +341,9 @@ static void go_page(int p)
 static void page_back(void)
 {
     static const int link[PAGE_COUNT] = { 0, ITEM_GO_DISPLAY, ITEM_GO_PICTURE, ITEM_GO_SOUND, ITEM_GO_GAMEPLAY,
-                                          ITEM_GO_ADVANCED, ITEM_GO_TOUCH };
+                                          ITEM_GO_ADVANCED, ITEM_GO_TOUCH, ITEM_GO_STEREO };
     int from = page;
-    page = from == PAGE_PICTURE ? PAGE_DISPLAY : PAGE_MAIN;
+    page = from == PAGE_PICTURE || from == PAGE_STEREO ? PAGE_DISPLAY : PAGE_MAIN;
     selected = index_of(link[from]);
     dirty = true;
 }
@@ -461,6 +465,7 @@ static void change(int dir)
         break;
     case ITEM_GO_DISPLAY:  if (dir > 0) go_page(PAGE_DISPLAY); break;
     case ITEM_GO_PICTURE:  if (dir > 0) go_page(PAGE_PICTURE); break;
+    case ITEM_GO_STEREO:   if (dir > 0) go_page(PAGE_STEREO); break;
     case ITEM_GO_SOUND:    if (dir > 0) go_page(PAGE_SOUND); break;
     case ITEM_GO_GAMEPLAY: if (dir > 0) go_page(PAGE_GAMEPLAY); break;
     case ITEM_GO_ADVANCED: if (dir > 0) go_page(PAGE_ADVANCED); break;
@@ -595,7 +600,7 @@ static bool is_link(int item)
     return item == ITEM_START || item == ITEM_EXIT || item == ITEM_CLOSE || item == ITEM_QUIT || item == ITEM_BACK ||
            item == ITEM_LSDLL || item == ITEM_GPUDRV || item == ITEM_ABOUT ||
            item == ITEM_PIC_RESET || item == ITEM_PICK || item == ITEM_GPU || item == ITEM_CONTROLS ||
-           (item >= ITEM_GO_DISPLAY && item <= ITEM_GO_TOUCH);
+           (item >= ITEM_GO_DISPLAY && item <= ITEM_GO_STEREO);
 }
 static float cols = 40;     /* the layer's width in characters: more in 16:9 (drawn narrower) */
 static bool building;       /* shaders are being made: a note in a corner while playing */
@@ -1066,7 +1071,7 @@ static float value_of(int item, char *v, size_t n)
         break;
     }
     case ITEM_GO_DISPLAY: case ITEM_GO_PICTURE: case ITEM_GO_SOUND: case ITEM_GO_GAMEPLAY:
-    case ITEM_GO_ADVANCED: case ITEM_GO_TOUCH: case ITEM_CONTROLS:
+    case ITEM_GO_ADVANCED: case ITEM_GO_TOUCH: case ITEM_GO_STEREO: case ITEM_CONTROLS:
         snprintf(v, n, ">"); break;
     }
     return -1.0f;
@@ -1127,6 +1132,7 @@ static const char *label_of(int item)
     case ITEM_CONTROLS:    return "Controls";
     case ITEM_GO_DISPLAY:  return "Display";
     case ITEM_GO_PICTURE:  return "Picture";
+    case ITEM_GO_STEREO:   return "3D / VR";
     case ITEM_GO_SOUND:    return "Sound";
     case ITEM_GO_GAMEPLAY: return "Gameplay";
     case ITEM_GO_ADVANCED: return "Advanced";
@@ -1236,6 +1242,7 @@ static const char *help_of(int item)
     case ITEM_CONTROLS:    return "Keys, pad and mouse.";
     case ITEM_GO_DISPLAY:  return "Resolution, aspect, window.";
     case ITEM_GO_PICTURE:  return "CRT look, brightness, color.";
+    case ITEM_GO_STEREO:   return "Side by side, VR, red/cyan.";
     case ITEM_GO_SOUND:    return "Volume, stereo or 5.1.";
     case ITEM_GO_GAMEPLAY: return "Pandora's Box, boot logos.";
     case ITEM_GO_ADVANCED: return "Frame generation and more.";
