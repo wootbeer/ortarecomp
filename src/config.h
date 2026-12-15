@@ -78,8 +78,14 @@ typedef struct pdo_settings {
     int  stereo_pop;        /* 0-2: how near the screen's plane sits (what comes out of it) */
 } pdo_settings;
 
-/* 21:9 is the game's widescreen mode made wider (2.37:1, 64:27). */
-enum { PDO_ASPECT_4_3, PDO_ASPECT_16_9, PDO_ASPECT_21_9, PDO_ASPECT_COUNT };
+/* 21:9 is the game's widescreen mode made wider (2.37:1, 64:27), 16:10
+ * (the Steam Deck's screen) narrower. Numbered as they came; the menu
+ * shows them from the narrowest. */
+enum { PDO_ASPECT_4_3, PDO_ASPECT_16_9, PDO_ASPECT_21_9, PDO_ASPECT_16_10, PDO_ASPECT_COUNT };
+static inline const char *pdo_aspect_name(int a)
+{
+    return a == PDO_ASPECT_16_9 ? "16:9" : a == PDO_ASPECT_21_9 ? "21:9" : a == PDO_ASPECT_16_10 ? "16:10" : "4:3";
+}
 enum { PDO_STEREO_OFF, PDO_STEREO_SBS, PDO_STEREO_VR, PDO_STEREO_ANAGLYPH, PDO_STEREO_COUNT };
 enum { PDO_AUDIO_STEREO, PDO_AUDIO_HEADPHONES, PDO_AUDIO_SURROUND, PDO_AUDIO_COUNT };
 /* Android's on-screen controls: hidden while a gamepad is connected, always shown, or never. */

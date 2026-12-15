@@ -404,7 +404,14 @@ static void change(int dir)
         s->anisotropy = 1 << i;
         break;
     }
-    case ITEM_ASPECT: s->aspect = (s->aspect + PDO_ASPECT_COUNT + dir) % PDO_ASPECT_COUNT; break;
+    case ITEM_ASPECT: {     /* from the narrowest: 4:3, 16:10, 16:9, 21:9 */
+        static const int order[PDO_ASPECT_COUNT] = { PDO_ASPECT_4_3, PDO_ASPECT_16_10, PDO_ASPECT_16_9, PDO_ASPECT_21_9 };
+        int at = 0;
+        while (at < PDO_ASPECT_COUNT - 1 && order[at] != s->aspect)
+            at++;
+        s->aspect = order[(at + PDO_ASPECT_COUNT + dir) % PDO_ASPECT_COUNT];
+        break;
+    }
     case ITEM_FIT:    s->fit = (s->fit + PDO_FIT_COUNT + dir) % PDO_FIT_COUNT; break;
     case ITEM_MOVIES: s->movie_fit = (s->movie_fit + PDO_MOVIE_COUNT + dir) % PDO_MOVIE_COUNT; break;
     case ITEM_HUD:    s->hud_edges = !s->hud_edges; break;
@@ -955,7 +962,6 @@ static void draw_controls(void)
 static float value_of(int item, char *v, size_t n)
 {
     const pdo_settings *s = pdo_settings_get();
-    static const char *aspects[PDO_ASPECT_COUNT] = { "4:3", "16:9", "21:9" };
     static const char *fits[PDO_FIT_COUNT] = { "Bars", "Stretch", "Zoom" };
 
     v[0] = 0;
@@ -969,7 +975,7 @@ static float value_of(int item, char *v, size_t n)
         if (s->anisotropy > 1) snprintf(v, n, "%dx", s->anisotropy);
         else snprintf(v, n, "Off");
         break;
-    case ITEM_ASPECT: snprintf(v, n, "%s", aspects[s->aspect]); break;
+    case ITEM_ASPECT: snprintf(v, n, "%s", pdo_aspect_name(s->aspect)); break;
     case ITEM_FIT:    snprintf(v, n, "%s", fits[s->fit]); break;
     case ITEM_HUD:    snprintf(v, n, "%s", s->hud_edges ? "Edges" : "Centered"); break;
     case ITEM_MOVIES: {
