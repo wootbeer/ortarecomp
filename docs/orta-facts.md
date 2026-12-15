@@ -302,8 +302,14 @@ constants 0x0030CAA8 and 0x0030CAAC, the 0.75 shared by 32 places; others
 call helpers such as 0x0003E640), which queue sprites drawn later in one
 batch (0x0006A340 from 0x00011B00 and 0x000121F0, each sprite drawn by
 0x0006A120, the draw returning to 0x0006A24B). The reticle and lock-on
-marks are not sprites of that batch. In play the game also draws 16-line
-black bars at the top and bottom (0x0006A0A8, as for movie fades).
+marks are not sprites of that batch: the aiming reticle is drawn into
+the scene's own target (0x00788000) before its paste, as a sprite placed
+by the camera (world identity, the view's projection), blended, without
+depth writes, from the HUD's texture sheet (the draw from 0x00040415,
+returning into 0x002B848E), so it is part of the scene picture. In play
+the game also draws 16-line black bars at the top and bottom (0x0006A0A8,
+as for movie fades); the scene under them is not rendered (its viewport
+is 0,12 512x360 of the 384-line target).
 Handing the display object a new value mid-game (from Swap) switches the
 view at once; query 15's answer is read once, so 4:3 and widescreen do not
 switch until the next start.

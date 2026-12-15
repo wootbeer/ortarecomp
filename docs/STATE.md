@@ -129,22 +129,22 @@ offsets and the nearest game function (`sub_XXXXXXXX`), no symbols needed.
    aim update (src/guest/mouse_aim.c); RT is A, LT is Y.
    pd1 mouse aim: tried and not kept; what was learnt is in
    docs/orta-facts.md (pd1's input). pd1's mouse tilts the stick.
-9. Stereoscopic 3D (experimental, Display > 3D / VR; from Concept of Love):
-   `shaders/stereo.frag` makes each eye from the finished picture and the
-   3D view's depth. Orta draws the view in its 512x384 target and stretches
-   it: renderer.c `stereo_find_view` picks the target with the most 3D
-   draws, the frame is copied right after the stretch (the HUD is what
-   differs from it), the stretch's rectangle maps the depth. Depth terms
-   from two vertices of a vertex program's draw (d3d_hle.c
-   `stereo_candidate`), logged as "3D depth terms". Depth copied after
-   the view's last solid draw (a see-through shell writes depth over all
-   later). `PDO_STEREO_DEBUG=1` shows what is flat (magenta) and the depth;
-   seen right in episode 1. Screen plane: second nearest of a grid at the
-   middle (the dragon), eased over
-   ~1/3 s in a 1x1 float target (`stereo_conv`). The reticle is drawn in
-   the view from the HUD's sheet: draws there with a texture the HUD uses
-   later (`stereo_hud`) are drawn after the paste instead, flat. pd1: no
-   depth (its picture is the CPU's), flat in each eye. Next: judge red/cyan and side by side by eye.
+9. Stereoscopic 3D (experimental, v0.1.18; Display > 3D / VR; from
+   Concept of Love): `shaders/stereo.frag` makes each eye from the
+   finished picture and the view's depth. renderer.c `stereo_find_view`
+   finds the view's target (512x384), the frame is copied right after its
+   paste (the HUD is what differs), the depth after its last solid draw;
+   depth terms from d3d_hle.c `stereo_candidate`. Screen plane: second
+   nearest of a grid at the middle, eased (`stereo_conv`). The reticle
+   (drawn in the view with the HUD's sheet) is drawn after the paste
+   (`stereo_hud`). `PDO_STEREO_DEBUG=1`: flat parts magenta, depth gray.
+   pd1 stays flat (no depth); the owner chose not to fake it.
+10. Aspect 16:10 (issue 59; the 16:9 mode narrowed, HUD sprites widened
+   about their edge in `hud_squeeze`) and Display > Black bars: Zoom
+   (issue 61; the window pass zooms 480/448 past the game's 16-line bars;
+   a taller view was judged to risk pop-in at the edges). Both on main.
+   Open: issue 60, no dragon on a Mali-G57 (Helio G99): asked for a log
+   and Vertex programs: CPU; suspect the GPU vertex-program path there.
 
 ## Testing
 
