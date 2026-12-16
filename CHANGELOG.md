@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.1.19 (beta)
+
+### Fixed
+
+- Android, Mali GPUs (issue 60): a black screen in play. A few draws had
+  their pipeline made while the frame was being drawn, which takes Mali
+  seconds, and others waited behind slow pipelines they did not need.
+  They are now left out for a moment while theirs is made in the
+  background: some things may show a moment late when a scene starts.
+
 ## v0.1.18 (beta)
 
 ### Added
