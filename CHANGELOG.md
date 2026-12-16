@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- 3D sounds now use the rolloff factor each sound asks for (how fast it
+  gets quieter with distance), times the listener's, as the Xbox does.
+  Before, every 3D sound used the listener's alone.
+
 ## v0.1.19 (beta)
 
 ### Fixed
