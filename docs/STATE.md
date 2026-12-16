@@ -1,6 +1,6 @@
 # Current state
 
-v0.1.18 (beta, Windows and Linux/Steam Deck; Android a preview, `android/`): Panzer Dragoon Orta plays
+v0.1.19 (beta, Windows and Linux/Steam Deck; Android a preview, `android/`): Panzer Dragoon Orta plays
 through all ten episodes and the ending, with music, movies, saves, bosses
 and Pandora's Box, the original Panzer Dragoon included. Changes are
 listed in `CHANGELOG.md`.
@@ -147,7 +147,11 @@ offsets and the nearest game function (`sub_XXXXXXXX`), no symbols needed.
    makers stuck (35 s and more) on the interpreters' pipelines, the
    dragon's draws waiting behind. Now fs_wait on Mali from the start, and
    anywhere a pipeline is out 3 s (`bg_watch`: queued vertex interpreter
-   jobs dropped, makers added while all are stuck). To confirm there.
+   jobs dropped, makers added while all are stuck). v0.1.18 there: a
+   black screen in play: a pipeline made in place on the render thread
+   (seconds on Mali), and draws with their setup's shader to come asking
+   for the fragment interpreter's. v0.1.19: neither on Mali
+   (`fs_no_in_place`). To confirm there.
 
 ## Testing
 
