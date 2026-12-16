@@ -991,7 +991,6 @@ static uint32_t bg_nasked, bg_cap_asked;
 static SDL_AtomicU32 bg_busy_ms[BG_MAX_THREADS + BG_MAX_EXTRA];
 static const char *volatile bg_busy_kind[BG_MAX_THREADS + BG_MAX_EXTRA];
 static int bg_nthreads;                   /* makers started (render thread) */
-static bool fs_wait_late;                 /* fs_wait on since a pipeline did not come back */
 static uint32_t bg_slow_logs;
 
 static SDL_GPUShader *make_shader_sb(const uint8_t *code, size_t len, SDL_GPUShaderStage stage,
@@ -1106,6 +1105,12 @@ static int fs_shader_state(uint64_t key)
  * debug.ortarecomp.fs_wait) to choose. */
 static bool fs_wait;
 static bool fs_wait_chosen;     /* PDO_FS_WAIT (or the property) given: kept as it says */
+/* fs_wait: a draw on a target drawn once is left out too while its
+ * pipeline is made in the background, not made in place on the render
+ * thread. Mali's driver took seconds over each (issue 60: the screen
+ * stopped at 3 fps, then black, with the first one); elsewhere from the
+ * first one made in place that takes over a second. */
+static bool fs_no_in_place;
 
 static uint64_t fs_key_of(const pdo_ff_uniforms *u, bool combiners, SDL_GPUShader **sh)
 {
@@ -1816,8 +1821,8 @@ static void bg_ask_urgent(const pdo_pipeline_state *ps)
 /* A pipeline not back after 3 s: this driver is too slow over the
  * interpreters' (or stuck in one), so draws wait for their own setup's
  * pipelines from now on, as with fs_wait from the start, and none of the
- * interpreters' are asked for again. While every maker has been on one for
- * 5 s, another is started (up to BG_MAX_EXTRA more), so that the ones
+ * interpreters' are asked for again. While draws wait so (fs_wait, however
+ * it came) and every maker has been on one for 5 s, another is started (up to BG_MAX_EXTRA more), so that the ones
  * draws now wait for are made: a stuck one never returns. Render thread,
  * each frame. Not when fs_wait was chosen (PDO_FS_WAIT, the property). */
 static void bg_watch(void)
@@ -1834,7 +1839,6 @@ static void bg_watch(void)
     }
     if (oldest && now - oldest > 3000 && !fs_wait && !fs_wait_chosen) {
         fs_wait = true;
-        fs_wait_late = true;
         uint32_t dropped = 0;
         /* the vertex interpreter's still waiting are not made: draws now
          * wait for their program's own (or take the CPU's vertices) */
@@ -1858,7 +1862,7 @@ static void bg_watch(void)
                 "pipeline from now on (no interpreter's: this driver makes them too slowly); %u of the vertex "
                 "interpreter's not made", dropped);
     }
-    if (fs_wait_late && stuck == bg_nthreads && bg_nthreads < BG_MAX_THREADS + BG_MAX_EXTRA) {
+    if (fs_wait && stuck == bg_nthreads && bg_nthreads < BG_MAX_THREADS + BG_MAX_EXTRA) {
         if (SDL_CreateThread(bg_main, "pipelines", (void *)(intptr_t)bg_nthreads)) {
             bg_nthreads++;
             SDL_Log("gfx: every background pipeline maker has been busy for over 5 s: one more (%d)", bg_nthreads);
@@ -3049,7 +3053,7 @@ static bool init_here(int width, int height)
             const char *gpu = SDL_GetStringProperty(SDL_GetGPUDeviceProperties(dev),
                                                     SDL_PROP_GPU_DEVICE_NAME_STRING, "");
             if (SDL_strcasestr(gpu, "mali"))
-                fs_wait = true;
+                fs_wait = fs_no_in_place = true;
         }
 #endif
         if (e && *e) {
@@ -5150,19 +5154,25 @@ static void replay(SDL_GPUCommandBuffer *cmd)
             if (fs_wait && own_fs && !ps.fs_spec[0] && !ps.fs_spec[1] && !find_pipeline(&ps)) {
                 uint64_t fk = 0;
                 SDL_GPUShader *sf = NULL;
-                if (target_redrawn(cur_target)) {
+                if (target_redrawn(cur_target) || fs_no_in_place) {
                     async_skipped++;
                     note_building();
                     continue;               /* until its own setup's pipeline is made */
                 }
                 /* drawn once: its own setup's pipeline here, now */
                 fk = fs_key_of(&c->draw.ff, ps.combiners, &sf);
-                if (fk) {
-                    ps.fs_spec[0] = (uint32_t)fk;
-                    ps.fs_spec[1] = (uint32_t)(fk >> 32);
-                    in_place_draws++;
-                    in_place = true;
+                if (!fk) {
+                    /* its shader is still being made: left out, not drawn
+                     * with the interpreter's pipeline (Mali: 2-4 s over
+                     * each, the makers full of them and the screen black) */
+                    async_skipped++;
+                    note_building();
+                    continue;
                 }
+                ps.fs_spec[0] = (uint32_t)fk;
+                ps.fs_spec[1] = (uint32_t)(fk >> 32);
+                in_place_draws++;
+                in_place = true;
             }
             if (pipelines_async && !in_place && !find_pipeline(&ps)) {
                 ps.vsh_spec[0] = ps.vsh_spec[1] = 0;
@@ -5175,7 +5185,16 @@ static void replay(SDL_GPUCommandBuffer *cmd)
                     continue;               /* left out until its pipeline is made */
                 }
             }
-            p = get_pipeline(&ps);
+            {
+                Uint64 t0 = in_place ? SDL_GetTicksNS() : 0;
+                p = get_pipeline(&ps);
+                if (in_place && !fs_no_in_place && SDL_GetTicksNS() - t0 > 1000000000ull) {
+                    fs_no_in_place = true;
+                    SDL_Log("gfx: a pipeline made in place took %.0f ms: draws on a target drawn once wait "
+                            "for theirs from the background from now on",
+                            (double)(SDL_GetTicksNS() - t0) / 1e6);
+                }
+            }
             if (!p && (ps.vsh_spec[0] || ps.vsh_spec[1] || ps.fs_spec[0] || ps.fs_spec[1])) {
                 ps.vsh_spec[0] = ps.vsh_spec[1] = 0;
                 ps.fs_spec[0] = ps.fs_spec[1] = 0;
