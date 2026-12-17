@@ -4,6 +4,11 @@
 
 ### Fixed
 
+- Android, Mali GPUs (issue 60): the dragon's wings, enemies and other
+  effects missing in play. Mali's shader compiler never finished the
+  shaders for the game's pixel shaders, so those draws were never shown.
+  These shaders are now written out step by step for each setup, much
+  simpler for a GPU's compiler to build; the picture is the same.
 - 3D sounds now use the rolloff factor each sound asks for (how fast it
   gets quieter with distance), times the listener's, as the Xbox does.
   Before, every 3D sound used the listener's alone.

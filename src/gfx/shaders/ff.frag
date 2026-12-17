@@ -393,6 +393,15 @@ vec4 ps_texture(int s, int mode)
     return sample_tex(s, uv);
 }
 
+#ifdef PDO_PS_GEN
+// A shader for one setup (vsh_spec.c) has the combiner stages and the
+// final combiner written out, each register by name: as a loop reading
+// the setup from constant arrays it was as large as the one above for
+// every setup, and Mali's compiler did not finish one in minutes (issue
+// 60). It is added after main().
+vec4 ps_combiners();
+#endif
+
 vec4 pixel_shader()
 {
     int count = ps_final.z & 0xFF;
@@ -411,6 +420,9 @@ vec4 pixel_shader()
     r_t2 = ps_texture(2, (ps_final.w >> 10) & 31);
     r_t3 = ps_texture(3, (ps_final.w >> 15) & 31);
     r_r0 = vec4(0.0, 0.0, 0.0, r_t0.a);                    // R0 starts with T0's alpha
+#ifdef PDO_PS_GEN
+    return ps_combiners();
+#else
 
     for (int i = 0; i < 8; i++) {
         if (i >= count) break;
@@ -473,6 +485,7 @@ vec4 pixel_shader()
     vec3 C = clamp(ps_in_rgb(fa >> 8), 0.0, 1.0), D = clamp(ps_in_rgb(fa), 0.0, 1.0);
     float G = clamp(ps_in_alpha(fe >> 8), 0.0, 1.0);
     return clamp(vec4(A * B + (1.0 - A) * C + D, G), 0.0, 1.0);
+#endif
 }
 
 #endif

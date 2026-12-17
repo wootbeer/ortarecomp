@@ -311,6 +311,134 @@ static void put_ivec4s(sbuf *b, const char *name, const int32_t *w, int n)
     put(b, ");\n");
 }
 
+/* The register combiners of one pixel shader written out (ff.frag's
+ * PDO_PS_GEN): what pixel_shader() does from its stage loop on, each stage
+ * and register named, with no loop and no switches. As ff.frag's loop over
+ * the constants it was as large as the interpreter for every setup, and
+ * Mali's compiler did not finish one in minutes (issue 60). Registers: 0
+ * zero, 1 C0, 2 C1, 3 fog, 4 V0, 5 V1, 8-11 T0-T3, 12 R0, 13 R1, 14 V1+R0,
+ * 15 E*F (6 and 7 unused: read as zero, never written). */
+static const char *ps_reg(uint32_t i)
+{
+    static const char *const names[16] = {
+        NULL, "r_c0", "r_c1", "r_fog", "r_v0", "r_v1", NULL, NULL,
+        "r_t0", "r_t1", "r_t2", "r_t3", "r_r0", "r_r1", "r_vr", "r_ef",
+    };
+    return names[i & 15];
+}
+
+/* ps_map on a value (scalar or vector) named v. */
+static void put_ps_map(sbuf *b, const char *v, uint32_t m)
+{
+    switch (m & 7) {
+    case 0:  put(b, "max(%s, 0.0)", v); break;                     /* UNSIGNED_IDENTITY */
+    case 1:  put(b, "(1.0 - clamp(%s, 0.0, 1.0))", v); break;      /* UNSIGNED_INVERT */
+    case 2:  put(b, "(2.0 * max(%s, 0.0) - 1.0)", v); break;       /* EXPAND_NORMAL */
+    case 3:  put(b, "(-2.0 * max(%s, 0.0) + 1.0)", v); break;      /* EXPAND_NEGATE */
+    case 4:  put(b, "(max(%s, 0.0) - 0.5)", v); break;             /* HALFBIAS_NORMAL */
+    case 5:  put(b, "(-max(%s, 0.0) + 0.5)", v); break;            /* HALFBIAS_NEGATE */
+    case 6:  put(b, "(%s)", v); break;                             /* SIGNED_IDENTITY */
+    default: put(b, "(-(%s))", v); break;                          /* SIGNED_NEGATE */
+    }
+}
+
+/* ps_in_rgb / ps_in_alpha of input byte x. */
+static void put_ps_in(sbuf *b, uint32_t x, bool alpha)
+{
+    const char *r = ps_reg(x);
+    char v[32];
+    if (!r)
+        snprintf(v, sizeof v, "%s", alpha ? "0.0" : "vec3(0.0)");
+    else if (alpha)
+        snprintf(v, sizeof v, "%s.%s", r, (x & 16) ? "a" : "b");
+    else if (x & 16)
+        snprintf(v, sizeof v, "vec3(%s.a)", r);
+    else
+        snprintf(v, sizeof v, "%s.rgb", r);
+    put_ps_map(b, v, (x >> 5) & 7);
+}
+
+static void put_ps_set(sbuf *b, uint32_t i, const char *part, const char *v)
+{
+    if (ps_reg(i))
+        put(b, "        %s.%s = %s;\n", ps_reg(i), part, v);
+}
+
+static void put_ps_combiners(sbuf *b, const int32_t *w)
+{
+    uint32_t pz = (uint32_t)w[B_FINAL + 2], count = pz & 0xFF;
+    bool mux_msb = (pz & 0x100) != 0, unique_c0 = (pz & 0x1000) != 0, unique_c1 = (pz & 0x10000) != 0;
+    static const char *const in4[4] = { "A", "B", "C", "D" };
+
+    put(b, "\nvec4 ps_combiners()\n{\n");
+    for (uint32_t i = 0; i < count && i < 8; i++) {
+        uint32_t ri = (uint32_t)w[B_RGBIN + i], ro = (uint32_t)w[B_RGBOUT + i];
+        uint32_t ai = (uint32_t)w[B_AIN + i], ao = (uint32_t)w[B_AOUT + i];
+        uint32_t rf = ro >> 12, af = ao >> 12;
+        put(b, "    {   // stage %u\n", i);
+        put(b, "        r_c0 = ps_c0[%u];\n        r_c1 = ps_c1[%u];\n", unique_c0 ? i : 0, unique_c1 ? i : 0);
+        for (int k = 0; k < 4; k++) {
+            put(b, "        vec3 %s = ", in4[k]);
+            put_ps_in(b, (ri >> (24 - 8 * k)) & 0xFF, false);
+            put(b, ";\n        float a%s = ", in4[k]);
+            put_ps_in(b, (ai >> (24 - 8 * k)) & 0xFF, true);
+            put(b, ";\n");
+        }
+        put(b, "        vec3 ab = %s;\n", (rf & 2) ? "vec3(dot(A, B))" : "A * B");
+        put(b, "        vec3 cd = %s;\n", (rf & 1) ? "vec3(dot(C, D))" : "C * D");
+        put(b, "        float aab = aA * aB, acd = aC * aD;\n");
+        if ((rf & 4) || (af & 4))
+            put(b, "        bool mux_r0 = %s;\n",
+                mux_msb ? "r_r0.a >= 0.5" : "(int(r_r0.a * 255.0 + 0.5) & 1) != 0");
+        put(b, "        vec3 sum = %s;\n", (rf & 4) ? "mux_r0 ? cd : ab" : "ab + cd");
+        put(b, "        float asum = %s;\n", (af & 4) ? "mux_r0 ? acd : aab" : "aab + acd");
+        put(b, "        ab = ps_scale(vec4(ab, 0.0), %u).rgb;\n", (rf >> 3) & 7);
+        put(b, "        cd = ps_scale(vec4(cd, 0.0), %u).rgb;\n", (rf >> 3) & 7);
+        put(b, "        sum = ps_scale(vec4(sum, 0.0), %u).rgb;\n", (rf >> 3) & 7);
+        put(b, "        aab = ps_scale(vec4(aab), %u).x;\n", (af >> 3) & 7);
+        put(b, "        acd = ps_scale(vec4(acd), %u).x;\n", (af >> 3) & 7);
+        put(b, "        asum = ps_scale(vec4(asum), %u).x;\n", (af >> 3) & 7);
+        /* the writes, in pixel_shader()'s order */
+        put_ps_set(b, ro & 15, "rgb", "cd");
+        put_ps_set(b, (ro >> 4) & 15, "rgb", "ab");
+        put_ps_set(b, (ro >> 8) & 15, "rgb", "sum");
+        if (rf & 0x40)
+            put_ps_set(b, ro & 15, "a", "cd.b");
+        if (rf & 0x80)
+            put_ps_set(b, (ro >> 4) & 15, "a", "ab.b");
+        put_ps_set(b, ao & 15, "a", "acd");
+        put_ps_set(b, (ao >> 4) & 15, "a", "aab");
+        put_ps_set(b, (ao >> 8) & 15, "a", "asum");
+        put(b, "    }\n");
+    }
+
+    /* the final combiner: A*B + (1-A)*C + D; alpha from G */
+    uint32_t fa = (uint32_t)w[B_FINAL], fe = (uint32_t)w[B_FINAL + 1], fflags = fe & 0xFF;
+    if (fa == 0 && fe == 0) {
+        put(b, "    vec4 r = clamp(r_r0, 0.0, 1.0);\n    return vec4(apply_fog(r.rgb), r.a);\n}\n");
+        return;
+    }
+    put(b, "    r_c0 = ps_fc0;\n    r_c1 = ps_fc1;\n");
+    put(b, "    vec4 v1 = %s, r0 = %s;\n", (fflags & 0x40) ? "1.0 - clamp(r_v1, 0.0, 1.0)" : "r_v1",
+        (fflags & 0x20) ? "1.0 - clamp(r_r0, 0.0, 1.0)" : "r_r0");
+    put(b, "    vec4 s = %s;\n", (fflags & 0x80) ? "clamp(v1 + r0, 0.0, 1.0)" : "v1 + r0");
+    put(b, "    r_vr = vec4(s.rgb, 0.0);\n");
+    put(b, "    vec3 E = ");
+    put_ps_in(b, (fe >> 24) & 0xFF, false);
+    put(b, ";\n    vec3 F = ");
+    put_ps_in(b, (fe >> 16) & 0xFF, false);
+    put(b, ";\n    r_ef = vec4(E * F, 0.0);\n");
+    for (int k = 0; k < 4; k++) {
+        put(b, "    vec3 %s = clamp(", in4[k]);
+        put_ps_in(b, (fa >> (24 - 8 * k)) & 0xFF, false);
+        put(b, ", 0.0, 1.0);\n");
+    }
+    put(b, "    float G = clamp(");
+    put_ps_in(b, (fe >> 8) & 0xFF, true);
+    put(b, ", 0.0, 1.0);\n");
+    put(b, "    return clamp(vec4(A * B + (1.0 - A) * C + D, G), 0.0, 1.0);\n}\n");
+}
+
 char *pdo_fs_spec_glsl(const int32_t *w)
 {
     sbuf b = { 0 };
@@ -321,7 +449,7 @@ char *pdo_fs_spec_glsl(const int32_t *w)
     put(&b, "%.*s", (int)(nl - src + 1), src);          /* #version */
     put(&b, "#define PDO_FF_SPEC\n");
     if (w[B_COMB])
-        put(&b, "#define PIXEL_SHADER\n");
+        put(&b, "#define PIXEL_SHADER\n#define PDO_PS_GEN\n");
     put_ivec4s(&b, "color_op", &w[B_COP], 4);
     put_ivec4s(&b, "alpha_op", &w[B_AOP], 4);
     put_ivec4s(&b, "stage_misc", &w[B_MISC], 4);
@@ -334,6 +462,8 @@ char *pdo_fs_spec_glsl(const int32_t *w)
     put(&b, "const ivec4 fog_mode = ivec4(%d, %d, 0, 0);\n", w[B_FOG], w[B_FOG + 1]);
     put(&b, "#define alpha_test ivec4(%d, %d, u_alpha_test.z, %d)\n", w[B_AT], w[B_AT + 1], w[B_AT + 2]);
     put(&b, "#line 2\n%s", nl + 1);
+    if (w[B_COMB])
+        put_ps_combiners(&b, w);
     return b.p;
 }
 
