@@ -151,7 +151,12 @@ offsets and the nearest game function (`sub_XXXXXXXX`), no symbols needed.
    black screen in play: a pipeline made in place on the render thread
    (seconds on Mali), and draws with their setup's shader to come asking
    for the fragment interpreter's. v0.1.19: neither on Mali
-   (`fs_no_in_place`). To confirm there.
+   (`fs_no_in_place`): the dragon showed, without wings or enemies, every
+   maker stuck for good (over 200 s) on setups' own pixel-shader
+   pipelines. Their shader was ff.frag's combiner loop over constants
+   (as large as the interpreter); now written out per setup (vsh_spec.c
+   `put_ps_combiners`, ff.frag `PDO_PS_GEN`), checked equal to the loop
+   on lavapipe over random setups. To confirm there.
 
 ## Testing
 

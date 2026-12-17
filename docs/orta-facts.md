@@ -197,10 +197,17 @@ virtual addresses in the USA `default.xbe`.
   levels, which matched ours without the headroom, are not a reference.
   Without the headroom our dense episode 1 moments reach +10 dBFS before
   the final clamp (92 of 235 s clipping); with it +4.9 dBFS (58 of 234 s).
+- A buffer's own rolloff factor is at +0x44 of its 3D state (the
+  DS3DBUFFER layout: 4928's is 76 bytes, ending flDistanceFactor,
+  flRolloffFactor, flDopplerFactor), 1.0 by default (template 0x2DF510).
+  SetAllParameters (0x002C28D7) copies all of it; SetRolloffFactor
+  (0x002C3985 -> 0x002C2C70) sets it alone. Orta calls SetAllParameters
+  with a full 76-byte record (0x223894, 0x2267F6) and, for sounds with flag
+  0x1000, SetRolloffFactor with that record's value (0x223A8C, 0x226A02).
 - DirectSound's 3D voice volumes (0x002C6E40): the voice's mixbin volume
   plus, for a 3D voice, the distance attenuation (0x002C4FA9: 0 inside the
   minimum distance, else -2000 log10(1 + rolloff (d / min - 1)) mB, as
-  ours) with, per bin: 6/7 the front share, 8/9 the back share (0x002C520B
+  ours; rolloff is the listener's times the buffer's own, 0x002C509E) with, per bin: 6/7 the front share, 8/9 the back share (0x002C520B
   splits a 3D voice between front and back by where it is), 10 the I3DL2
   room level, 2 a centre term when enabled. Left and right get the same
   volume: the APU's per-voice HRTF filter places a 3D voice left or right.

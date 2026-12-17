@@ -75,6 +75,7 @@ static struct {
 static struct {
     bool  used;
     float pos[3], min_dist, max_dist;
+    float rolloff;   /* its own rolloff factor, times the listener's; 1 by default */
     uint32_t mode;
 } src3d[MAX_3D];
 
@@ -235,6 +236,7 @@ void sub_002C4833(void)
     if (id < MAX_3D) {
         memset(&src3d[id], 0, sizeof src3d[id]);
         src3d[id].used = vd.positional;
+        src3d[id].rolloff = 1.0f;   /* DirectSound's default 3D parameters (0x2DF510) */
     }
     MEM32(obj + OBJ_VOICE) = (uint32_t)id;
     MEM32(obj + OBJ_REFS) = 1;
@@ -335,7 +337,8 @@ void sub_002C2494(void)
 /* ── 3D sound ─────────────────────────────────────────────────────────
  * DSBCAPS_CTRL3D buffers are placed relative to the listener: DirectSound's
  * distance model (full volume up to the minimum distance, then
- * min / (min + rolloff * (d - min)), held from the maximum distance on),
+ * min / (min + rolloff * (d - min)), held from the maximum distance on;
+ * rolloff is the listener's times the buffer's own, as 0x002C509E has it),
  * then the APU's per-voice HRTF filter from the game's own tables (below;
  * stereo 3D buffers are panned), on 5.1 shared between the front and back
  * speaker pairs as DirectSound does. With 3D sound off: an equal-power pan,
@@ -459,7 +462,7 @@ static void apply_3d(int id)
         float mn = src3d[id].min_dist > 0 ? src3d[id].min_dist : 1.0f;
         float mx = src3d[id].max_dist > mn ? src3d[id].max_dist : 1e9f;
         float dc = d < mn ? mn : d > mx ? mx : d;
-        g = mn / (mn + listener.rolloff * (dc - mn));
+        g = mn / (mn + listener.rolloff * src3d[id].rolloff * (dc - mn));
     }
     pdo_voice_set_3d_distance(id, g);
     /* Right = top x front (D3D is left-handed); head-relative uses the
@@ -942,7 +945,8 @@ static int src_of(uint32_t buf)
 /* IDirectSoundBuffer_SetAllParameters(pBuf, pds3db, apply). DS3DBUFFER:
  * dwSize, vPosition, vVelocity, dwInsideConeAngle, dwOutsideConeAngle,
  * vConeOrientation, lConeOutsideVolume, flMinDistance, flMaxDistance,
- * dwMode. */
+ * dwMode, flDistanceFactor, flRolloffFactor, flDopplerFactor (4928's
+ * 0x002C28D7 copies all 76 bytes; Orta passes them all). */
 void sub_002C37D2(void)
 {
     int id = src_of(ARG(0));
@@ -953,8 +957,12 @@ void sub_002C37D2(void)
         src3d[id].min_dist = fget(p + 52);
         src3d[id].max_dist = fget(p + 56);
         src3d[id].mode = MEM32(p + 60);
-        TRACE("3D 0x%08x pos %g %g %g dist %g-%g mode %u", ARG(0), src3d[id].pos[0], src3d[id].pos[1],
-              src3d[id].pos[2], src3d[id].min_dist, src3d[id].max_dist, src3d[id].mode);
+        float ro = fget(p + 68);
+        if (ro >= 0.0f)
+            src3d[id].rolloff = ro;
+        TRACE("3D 0x%08x pos %g %g %g dist %g-%g mode %u rolloff %g", ARG(0), src3d[id].pos[0],
+              src3d[id].pos[1], src3d[id].pos[2], src3d[id].min_dist, src3d[id].max_dist, src3d[id].mode,
+              src3d[id].rolloff);
         apply_3d(id);
     }
     RETURN(12, DS_OK);
@@ -1003,7 +1011,22 @@ void sub_002C38D3(void)
 void sub_002C3908(void) { RETURN(20, DS_OK); }  /* SetVelocity */
 void sub_002C393D(void) { RETURN(12, DS_OK); }  /* SetDistanceFactor */
 void sub_002C3961(void) { RETURN(12, DS_OK); }  /* SetDopplerFactor */
-void sub_002C3985(void) { RETURN(12, DS_OK); }  /* SetRolloffFactor */
+/* IDirectSoundBuffer_SetRolloffFactor(pBuf, f, apply): the buffer's own
+ * factor, which DirectSound multiplies by the listener's (0x002C2C70 stores
+ * it at +0x44 of the buffer's 3D state; 0x002C509E). */
+void sub_002C3985(void)
+{
+    int id = src_of(ARG(0));
+    if (id) {
+        float ro = fval(ARG(1));
+        if (ro >= 0.0f && ro != src3d[id].rolloff) {
+            TRACE("3D 0x%08x SetRolloffFactor %g", ARG(0), ro);
+            src3d[id].rolloff = ro;
+            apply_3d(id);
+        }
+    }
+    RETURN(12, DS_OK);
+}
 /* SetI3DL2Source(pBuf, pds3db, dwApply). DSI3DL2BUFFER: lDirect, lDirectHF,
  * lRoom, lRoomHF, flRoomRolloffFactor, Obstruction {lHFLevel, flLFRatio},
  * Occlusion {lHFLevel, flLFRatio}. */
