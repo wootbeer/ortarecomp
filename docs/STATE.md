@@ -1,6 +1,6 @@
 # Current state
 
-v0.1.19 (beta, Windows and Linux/Steam Deck; Android a preview, `android/`): Panzer Dragoon Orta plays
+v0.1.20 (beta, Windows and Linux/Steam Deck; Android a preview, `android/`): Panzer Dragoon Orta plays
 through all ten episodes and the ending, with music, movies, saves, bosses
 and Pandora's Box, the original Panzer Dragoon included. Changes are
 listed in `CHANGELOG.md`.
@@ -156,7 +156,8 @@ offsets and the nearest game function (`sub_XXXXXXXX`), no symbols needed.
    pipelines. Their shader was ff.frag's combiner loop over constants
    (as large as the interpreter); now written out per setup (vsh_spec.c
    `put_ps_combiners`, ff.frag `PDO_PS_GEN`), checked equal to the loop
-   on lavapipe over random setups. To confirm there.
+   on lavapipe over random setups; v0.1.20, fine on Adreno and Windows.
+   To confirm on Mali.
 
 ## Testing
 
