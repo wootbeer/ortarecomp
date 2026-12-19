@@ -716,8 +716,29 @@ void sub_002C44FD(void)
             .density = fval(MEM32(p + 40)), .hf_reference = fval(MEM32(p + 44)),
         };
         uint32_t conv[PDO_XREVERB_CONV_WORDS];
+        bool ok = convert_i3dl2(p, conv);
+        static uint8_t last[48];
+        uint8_t now[48];
 
-        pdo_mixer_set_i3dl2(&env, convert_i3dl2(p, conv) ? conv : NULL);
+        pdo_mixer_set_i3dl2(&env, ok ? conv : NULL);
+        /* Each new environment, once: what the game asked for and the
+         * reverb's six output gains DirectSound's conversion gave
+         * (words 0x63-0x68). */
+        for (uint32_t i = 0; i < 48; i++)
+            now[i] = MEM8(p + i);
+        if (memcmp(now, last, sizeof now)) {
+            memcpy(last, now, sizeof last);
+            if (ok)
+                SDL_Log("dsound: I3DL2 listener room %d, reflections %d, reverb %d, decay %.2f s: "
+                        "gains %.3f %.3f %.3f %.3f, late %.3f, %.3f", env.room, env.reflections, env.reverb,
+                        env.decay_time, (int32_t)(conv[0x1d] << 8) / 2147483648.0,
+                        (int32_t)(conv[0x1e] << 8) / 2147483648.0, (int32_t)(conv[0x1f] << 8) / 2147483648.0,
+                        (int32_t)(conv[0x20] << 8) / 2147483648.0, (int32_t)(conv[0x21] << 8) / 2147483648.0,
+                        (int32_t)(conv[0x22] << 8) / 2147483648.0);
+            else
+                SDL_Log("dsound: I3DL2 listener room %d, reverb %d, decay %.2f s: %s", env.room, env.reverb,
+                        env.decay_time, fx0_loaded ? "DirectSound's conversion did not run" : "no DSP image yet");
+        }
     }
     if (p)
         TRACE("SetI3DL2Listener room %d hf %d rolloff %.2f decay %.2f s hf ratio %.2f "
