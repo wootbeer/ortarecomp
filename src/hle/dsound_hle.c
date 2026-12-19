@@ -71,12 +71,14 @@ static uint32_t the_dsound;
 
 static struct {
     float pos[3], front[3], top[3], rolloff;
-} listener = { {0, 0, 0}, {0, 0, 1}, {0, 1, 0}, 1.0f };
+    float vel[3], distance_factor, doppler;   /* Doppler only */
+} listener = { {0, 0, 0}, {0, 0, 1}, {0, 1, 0}, 1.0f, {0, 0, 0}, 1.0f, 1.0f };
 
 static struct {
     bool  used;
     float pos[3], min_dist, max_dist;
     float rolloff;   /* its own rolloff factor, times the listener's; 1 by default */
+    float vel[3], distance_factor, doppler;   /* Doppler only; factors 1 by default */
     uint32_t mode;
 } src3d[MAX_3D];
 
@@ -252,7 +254,8 @@ void sub_002C4833(void)
     if (id < MAX_3D) {
         memset(&src3d[id], 0, sizeof src3d[id]);
         src3d[id].used = vd.positional;
-        src3d[id].rolloff = 1.0f;   /* DirectSound's default 3D parameters (0x2DF510) */
+        /* DirectSound's default 3D parameters (0x2DF510) */
+        src3d[id].rolloff = src3d[id].distance_factor = src3d[id].doppler = 1.0f;
     }
     MEM32(obj + OBJ_VOICE) = (uint32_t)id;
     MEM32(obj + OBJ_REFS) = 1;
@@ -405,8 +408,8 @@ void sub_002C2494(void)
  * then the APU's per-voice HRTF filter from the game's own tables (below;
  * stereo 3D buffers are panned), on 5.1 shared between the front and back
  * speaker pairs as DirectSound does. With 3D sound off: an equal-power pan,
- * on Headphones a model head, on 5.1 a pan around the four corners. No cones or Doppler (Orta sets cones of
- * 360 degrees and no velocity). Deferred settings apply at once. Positions
+ * on Headphones a model head, on 5.1 a pan around the four corners. No cones
+ * (Orta sets cones of 360 degrees). Doppler as DirectSound has it (below). Deferred settings apply at once. Positions
  * are in the world, the listener moving with the player; enemy gunfire is
  * played at the shooter, within the minimum distance of the player, so at
  * full volume. */
@@ -516,6 +519,39 @@ static float back_share(float az, float el, float d)
     return v;
 }
 
+/* DirectSound's Doppler shift (0x002C53D5, recomputed with the rest of the
+ * 3D state): the source's velocity less the listener's (the source's alone
+ * when head-relative), along the unit vector from the listener to the
+ * source, times the listener's and the buffer's distance factors and
+ * Doppler factors, in units per second against a speed of sound of 342:
+ * 0 at rest, -32767 (silence, the chip's lowest pitch) at 342 or more going
+ * away, an octave up at 342 or more coming closer, else 4096 log2(1 - v /
+ * 342) rounded (0x002C6926, of the float). 0x002C705C adds it to the
+ * voice's pitch unless its 3D mode is disabled. */
+static int32_t doppler_pitch(int id, const float rel[3], float d)
+{
+    const bool hr = src3d[id].mode == DS3DMODE_HEADRELATIVE;
+    double v = 0.0;
+    float f;
+
+    if (src3d[id].mode == DS3DMODE_DISABLE)
+        return 0;
+    if (d > 0.0f && d < 3.4e38f) {   /* 0x002C68B5 leaves a zero vector as it is */
+        double inv = 1.0 / d;
+        for (int k = 0; k < 3; k++)
+            v += (double)(float)(inv * rel[k]) * ((double)src3d[id].vel[k] - (hr ? 0.0 : (double)listener.vel[k]));
+    }
+    v = (double)listener.distance_factor * src3d[id].distance_factor * v * src3d[id].doppler * listener.doppler;
+    if (v == 0.0)
+        return 0;
+    if (v >= 342.0)
+        return -32767;
+    if (v <= -342.0)
+        return 4096;
+    f = (float)(1.0 - v / 342.0);
+    return (int32_t)nearbyint(4096.0 * log2((double)f));
+}
+
 static void apply_3d(int id)
 {
     float rel[3], right[3], d, g, x = 0.0f, l, r;
@@ -524,6 +560,7 @@ static void apply_3d(int id)
     if (id <= 0 || id >= MAX_3D || !src3d[id].used)
         return;
     if (src3d[id].mode == DS3DMODE_DISABLE) {
+        pdo_voice_set_doppler(id, 0);
         pdo_voice_set_3d_distance(id, 1.0f);
         pdo_voice_set_3d(id, 1.0f, 1.0f);
         return;
@@ -538,6 +575,17 @@ static void apply_3d(int id)
         g = mn / (mn + listener.rolloff * src3d[id].rolloff * (dc - mn));
     }
     pdo_voice_set_3d_distance(id, g);
+    {
+        int32_t dp = doppler_pitch(id, rel, d);
+        static bool seen;
+        if (dp && !seen) {
+            seen = true;
+            SDL_Log("dsound: Doppler in use (voice %d: velocity %g %g %g, listener %g %g %g, pitch %d)",
+                    id, src3d[id].vel[0], src3d[id].vel[1], src3d[id].vel[2], listener.vel[0],
+                    listener.vel[1], listener.vel[2], (int)dp);
+        }
+        pdo_voice_set_doppler(id, dp);
+    }
     /* Right = top x front (D3D is left-handed); head-relative uses the
      * listener's own axes, which are the identity there. */
     if (src3d[id].mode == DS3DMODE_HEADRELATIVE) {
@@ -616,15 +664,31 @@ void sub_002C43BD(void)
             listener.front[k] = fget(l + 28 + 4 * k);
             listener.top[k] = fget(l + 40 + 4 * k);
         }
+        for (int k = 0; k < 3; k++)
+            listener.vel[k] = fget(l + 16 + 4 * k);
+        listener.distance_factor = fget(l + 52);
         listener.rolloff = fget(l + 56);
+        listener.doppler = fget(l + 60);
         TRACE("listener pos %g %g %g front %g %g %g rolloff %g", listener.pos[0], listener.pos[1],
               listener.pos[2], listener.front[0], listener.front[1], listener.front[2], listener.rolloff);
         apply_3d_all();
     }
     RETURN(12, DS_OK);
 }
-void sub_002C43DD(void) { RETURN(12, DS_OK); }  /* SetDistanceFactor(pDS, f, apply): Doppler only */
-void sub_002C4401(void) { RETURN(12, DS_OK); }  /* SetDopplerFactor */
+/* IDirectSound_SetDistanceFactor(pDS, f, apply): Doppler only */
+void sub_002C43DD(void)
+{
+    listener.distance_factor = fval(ARG(1));
+    apply_3d_all();
+    RETURN(12, DS_OK);
+}
+/* IDirectSound_SetDopplerFactor(pDS, f, apply) */
+void sub_002C4401(void)
+{
+    listener.doppler = fval(ARG(1));
+    apply_3d_all();
+    RETURN(12, DS_OK);
+}
 
 /* IDirectSound_SetOrientation(pDS, xFront, yFront, zFront, xTop, yTop, zTop, apply) */
 void sub_002C4425(void)
@@ -654,7 +718,14 @@ void sub_002C44A4(void)
     apply_3d_all();
     RETURN(12, DS_OK);
 }
-void sub_002C44C8(void) { RETURN(20, DS_OK); }  /* SetVelocity */
+/* IDirectSound_SetVelocity(pDS, x, y, z, apply) */
+void sub_002C44C8(void)
+{
+    for (int k = 0; k < 3; k++)
+        listener.vel[k] = fval(ARG(1 + k));
+    apply_3d_all();
+    RETURN(20, DS_OK);
+}
 /* A guest __thiscall function with no arguments. */
 static bool call_guest_this(uint32_t fn_va, uint32_t self)
 {
@@ -1096,7 +1167,11 @@ void sub_002C37D2(void)
             src3d[id].pos[k] = fget(p + 4 + 4 * k);
         src3d[id].min_dist = fget(p + 52);
         src3d[id].max_dist = fget(p + 56);
+        for (int k = 0; k < 3; k++)
+            src3d[id].vel[k] = fget(p + 16 + 4 * k);
         src3d[id].mode = MEM32(p + 60);
+        src3d[id].distance_factor = fget(p + 64);
+        src3d[id].doppler = fget(p + 72);
         float ro = fget(p + 68);
         if (ro >= 0.0f)
             src3d[id].rolloff = ro;
@@ -1148,9 +1223,31 @@ void sub_002C38D3(void)
     }
     RETURN(20, DS_OK);
 }
-void sub_002C3908(void) { RETURN(20, DS_OK); }  /* SetVelocity */
-void sub_002C393D(void) { RETURN(12, DS_OK); }  /* SetDistanceFactor */
-void sub_002C3961(void) { RETURN(12, DS_OK); }  /* SetDopplerFactor */
+/* IDirectSoundBuffer_SetVelocity(pBuf, x, y, z, apply) */
+void sub_002C3908(void)
+{
+    int id = src_of(ARG(0));
+    if (id) {
+        for (int k = 0; k < 3; k++)
+            src3d[id].vel[k] = fval(ARG(1 + k));
+        apply_3d(id);
+    }
+    RETURN(20, DS_OK);
+}
+/* IDirectSoundBuffer_SetDistanceFactor(pBuf, f, apply): Doppler only */
+void sub_002C393D(void)
+{
+    int id = src_of(ARG(0));
+    if (id) { src3d[id].distance_factor = fval(ARG(1)); apply_3d(id); }
+    RETURN(12, DS_OK);
+}
+/* IDirectSoundBuffer_SetDopplerFactor(pBuf, f, apply) */
+void sub_002C3961(void)
+{
+    int id = src_of(ARG(0));
+    if (id) { src3d[id].doppler = fval(ARG(1)); apply_3d(id); }
+    RETURN(12, DS_OK);
+}
 /* IDirectSoundBuffer_SetRolloffFactor(pBuf, f, apply): the buffer's own
  * factor, which DirectSound multiplies by the listener's (0x002C2C70 stores
  * it at +0x44 of the buffer's 3D state; 0x002C509E). */

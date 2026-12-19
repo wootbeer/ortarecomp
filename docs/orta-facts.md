@@ -244,8 +244,8 @@ virtual addresses in the USA `default.xbe`.
   (0x002C5553), and 0x002C520B shares the voice's power between the front
   (bins 6/7) and back (8/9) pairs: back = (1 - |el|/90)(|az|/90 - 1) + 0.5,
   held to 0..1, each share to a volume as 1000 log10 (0x002C4D46). When K
-  (distance x the listener's distance factor x an internal per-buffer
-  scale at +0x40 of the DS3DBUFFER copy, also in the Doppler code) is under
+  (distance x the listener's distance factor x the buffer's own,
+  flDistanceFactor at +0x40 of the DS3DBUFFER copy, also in Doppler) is under
   0.5, back becomes 0.5 + (back - 0.5) K / 2. Without the flag all goes
   front.
 - Enemy machine guns (24,012 and 13,212-byte ADPCM samples, mono 44.1 kHz,
@@ -298,6 +298,20 @@ virtual addresses in the USA `default.xbe`.
   rounding, 0 at 48 kHz; 0x002C705C adds a 3D voice's Doppler pitch and
   holds the sum to -32767..8191, as GunValkyrie's 4134 does; flags
   0x182000 give 0. The mixer steps by 2^(pitch / 4096) on a 16.16 cursor.
+- Doppler (0x002C53D5, the last step of the 3D update 0x002C573C):
+  v = (unit vector listener -> source) . (source velocity - listener
+  velocity; the source's alone when head-relative), times the listener's
+  flDistanceFactor (+0x34), the buffer's (+0x40), the buffer's
+  flDopplerFactor (+0x48) and the listener's (+0x3C); 0 gives 0, v >= 342
+  gives -32767, v <= -342 gives +4096, else 0x002C6926 of (float)(1 -
+  v / 342). Stored at +0x40 of the voice's 3D state, added by 0x002C705C
+  unless the mode is disabled. Defaults are 1 (listener 0x2DF4A8, buffer
+  0x2DF510). Orta's sound layer forwards velocities and both factors to
+  the listener (0x22AC9E, 0x22ACFA, 0x22ABD7) and to its buffers
+  (0x22394C, 0x223A7D, 0x223AD1; 0x2268B2, 0x2269F1, 0x226A49) when
+  its own flags say they changed; the values are run-time. Its one
+  stream (0x228FB5) is created with flags 0, so the stream 3D calls it
+  makes (0x2299AC, 0x229A01) do nothing on the Xbox either.
 - SetMixBinVolumes (0x002C2566 -> 0x002C17AE -> 0x002C15D9) stores the
   volume of each mixbin named in a table by bin number (+0x30 + 4 bin)
   and updates the voice: it never changes which bins a buffer feeds.

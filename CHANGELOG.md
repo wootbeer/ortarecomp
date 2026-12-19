@@ -19,8 +19,11 @@
   - 3D sounds and the reverb now reach the speakers through the Xbox's
     own effects program from the game disc, as on the console: 3D sounds
     spread a little into the centre and back speakers, and the echo in
-    rooms (the episode 1 boss fight) is the Xbox's own reverb, set up by
+    rooms (the canyon in episode 1) is the Xbox's own reverb, set up by
     the game's own code, instead of ours.
+  - Doppler: a 3D sound moving towards or away from the camera now
+    rises or falls in pitch as the Xbox's sound library works it out
+    from the speeds the game gives it. Before, the speeds were ignored.
   - 5.1: the subwoofer channel is low-passed at 120 Hz, as the Xbox's
     Dolby Digital encoder does.
   - Sounds the game makes without setting a volume headroom get the

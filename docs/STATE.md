@@ -113,8 +113,10 @@ offsets and the nearest game function (`sub_XXXXXXXX`), no symbols needed.
    game's DSP image as the Xbox runs it: 3D voices on the 3D bins, the
    image's chain (measured on Orta's image) and its reverb in C
    (src/audio/xreverb.c) on DirectSound's own conversion, which in Orta
-   converts once (GunValkyrie's twice). Up to 12 machine-gun copies at
-   once are the game's own. To check by ear on the owner's machine.
+   converts once (GunValkyrie's twice), and DirectSound's Doppler
+   (0x002C53D5; the log says when a run first uses it). Up to 12
+   machine-gun copies at once are the game's own. To check by ear on the
+   owner's machine.
 7. The original Panzer Dragoon (Pandora's Box, `pd1.xbe`): a second
    program, generated on its own into `gen-pd1/` (`recomp.py --program
    pd1`), linked in beside Orta, run alone with `--boot --program pd1`.

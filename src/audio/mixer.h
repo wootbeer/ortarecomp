@@ -88,6 +88,9 @@ void pdo_voice_set_loop_region(int id, uint32_t start, uint32_t length);
 void pdo_voice_set_volume(int id, int32_t hundredths_db);
 void pdo_voice_set_headroom(int id, uint32_t hundredths_db);
 void pdo_voice_set_frequency(int id, uint32_t hz);   /* 0 = the format's rate */
+/* A 3D voice's Doppler shift, in 4096ths of an octave, added to its
+ * frequency's pitch before the chip's clamp (0 = none). */
+void pdo_voice_set_doppler(int id, int32_t pitch);
 /* SetMixBins: the bins the voice feeds, and their volumes. */
 void pdo_voice_set_bins(int id, const pdo_voice_bin *bins, int count);
 /* SetMixBinVolumes: new volumes for the bins the voice already feeds;

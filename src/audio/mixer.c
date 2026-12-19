@@ -74,6 +74,8 @@ typedef struct voice {
     float          direct, room;        /* I3DL2 source levels, linear */
     float          dist;                /* 3D distance gain, linear */
     double         step;                /* frames per output frame */
+    uint32_t       freq_hz;             /* SetFrequency's rate; 0 = the format's */
+    int32_t        doppler;             /* 3D: DirectSound's Doppler pitch, 4096ths of an octave */
     float          gain[2][COLUMNS];
     /* What the voice processor does with them: each route's gain (volume,
      * headroom and gain[][] together) as its attenuation curve gives it
@@ -256,22 +258,25 @@ static uint32_t frames_to_bytes(const voice *v, uint32_t frames)
 /* A rate in Hz as the chip plays it: DirectSound's SetFrequency
  * (0x002C28B3) makes it a pitch in 4096ths of an octave with
  * XAudioCalculatePitch (0x002C1302, 0x002C6926), 4096 log2(hz * (1 /
- * 48000.0f)) rounded to nearest (0 at 48 kHz), clamped to -32767..8191
- * (0x002C705C), and the voice processor steps 2^(pitch / 4096) frames a
- * sample on a 16.16 cursor. */
+ * 48000.0f)) rounded to nearest (0 at 48 kHz); a 3D voice adds its Doppler
+ * pitch (0x002C53D5) and the sum is clamped to -32767..8191 (0x002C705C).
+ * The voice processor steps 2^(pitch / 4096) frames a sample on a 16.16
+ * cursor. */
 static void update_step(voice *v, uint32_t hz)
 {
     uint32_t rate = hz ? hz : v->desc.sample_rate;
     double pitch;
 
-    if (rate == 48000 || !rate) {
-        v->step = rate ? 1.0 : 0.0;
+    v->freq_hz = hz;
+    if (!rate) {
+        v->step = 0.0;
         return;
     }
-    pitch = nearbyint(4096.0 * log2((double)rate * (double)(1.0f / 48000.0f)));
+    pitch = rate == 48000 ? 0.0 : nearbyint(4096.0 * log2((double)rate * (double)(1.0f / 48000.0f)));
+    pitch += v->doppler;
     if (pitch > 8191.0) pitch = 8191.0;
     if (pitch < -32767.0) pitch = -32767.0;
-    v->step = nearbyint(exp2(pitch / 4096.0) * 65536.0) / 65536.0;
+    v->step = pitch == 0.0 ? 1.0 : nearbyint(exp2(pitch / 4096.0) * 65536.0) / 65536.0;
 }
 
 /* ── Headphones: a spherical head ─────────────────────────────────────
@@ -1373,6 +1378,11 @@ void pdo_voice_set_headroom(int id, uint32_t hundredths_db)
 void pdo_voice_set_frequency(int id, uint32_t hz)
 {
     WITH_VOICE(id, update_step(v, hz));
+}
+
+void pdo_voice_set_doppler(int id, int32_t pitch)
+{
+    WITH_VOICE(id, if (v->doppler != pitch) { v->doppler = pitch; update_step(v, v->freq_hz); });
 }
 
 void pdo_voice_set_bins(int id, const pdo_voice_bin *bins, int count)
