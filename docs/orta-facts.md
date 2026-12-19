@@ -312,6 +312,10 @@ virtual addresses in the USA `default.xbe`.
   its own flags say they changed; the values are run-time. Its one
   stream (0x228FB5) is created with flags 0, so the stream 3D calls it
   makes (0x2299AC, 0x229A01) do nothing on the Xbox either.
+- Not used in episode 1 (a play to the boss, 385 s, logged): envelopes,
+  LFOs and voice filters (SetEG, SetLFO, SetFilter, buffers and streams),
+  and SetI3DL2Source's HF levels, obstruction and occlusion (all 0; only
+  lDirect and lRoom, which we play). Later episodes are not checked.
   It is in use: in episode 1 the listener (the player) moves at about 94
   units/s. Checked against an Emusyne recording (it runs the game's own
   DirectSound) of the opening cutscene, half a second at a time: from the
