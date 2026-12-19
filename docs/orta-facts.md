@@ -215,23 +215,25 @@ virtual addresses in the USA `default.xbe`.
   -90), azimuth folded to 0-180 and rounded to 3 degrees (6 above 30
   degrees of elevation, 12 above 60, 0 at the poles; rows 0-60); a uint16
   index of 61 x 31 at 0x002DE590 gives a pair of 32-byte entries at
-  0x002CCFD0 + index * 32 (2,222 entries). An entry is 31 taps, sign and
-  magnitude (bit 7 the sign: 20 % of the bytes are 0x80-0x9F, small
-  negatives), the newest sample first, then a byte that in the pair's
-  first entry is the interaural delay in 48 kHz samples (0-32, 30 at 90
-  degrees). The first entry is the ear away from the sound (the delay, and
-  10 kHz all but gone at 90 degrees), the second the ear facing it;
-  0x002C7551 sends the two interleaved to APU methods 0x400 on, swapped by
-  the azimuth's sign, and the delay negated for the other side. The taps'
-  scale in the APU is not known: straight ahead the filter sums to 295
-  (DC) with 10 kHz 7 dB below 1 kHz. We run them with taps / 512 (closest
-  to the console by ear; PDO_HRTF=n another scale, 0 the old pan). Against
-  that pan (equal power, -3 dB each ear straight ahead), episode 1's machine gun alone through the
-  HRTF is +3.7, +3.1, -0.9, -1.2 dB (100-500, 500-2k, 2k-6k, 6k-16k Hz)
-  at n = 256, 6 dB less at 512. The far ear's filter is a smooth low-pass
-  with more bass than the near ear's (+17 dB at 200 Hz at 90 degrees), the
-  near ear's rises to the treble; the near ear hears it up to 0.67 ms first
-  (measured: the near channel leads in 9 of 10 windows).
+  0x002CCFD0 + index * 32 (2,222 entries). An entry is 31 taps, the
+  newest sample first, then a byte that in the pair's first entry is the
+  interaural delay in 48 kHz samples (0-32, 30 at 90 degrees). The first
+  entry is the ear away from the sound (the delay, and 10 kHz all but
+  gone at 90 degrees), the second the ear facing it. 0x002C7551 sends the
+  bytes to the APU as they are: words 0x400-0x438 each hold taps 2i and
+  2i+1 of both ears (far, near, far, near from the low byte), 0x43C the
+  last taps in its low half and the delay in its top 7 bits (bit 25 on),
+  negated when the sound is on the other side (s6.9 samples). So a tap is
+  the chip's own format, as measured on retail hardware (found for
+  GunValkyrie Recomp, the same APU): a minifloat, bit 7 the sign, 3 bits
+  of exponent and 4 of mantissa, m or (16 + m) << (e - 1) in 2048ths.
+  Read that way, at 90 degrees the far ear's filter is -19.6 dB in energy
+  and the near ear's -6.7 dB; read as sign and magnitude (our first guess,
+  taps / 512) they were -10.2 and -7.1 dB, and the far ear the louder at
+  low frequencies (0.5 dB against -23.1 dB at DC). Straight ahead each
+  ear is -11.9 dB at / 2048 (-8.7 dB at the old / 512). PDO_HRTF=n
+  divides by n instead, 0 the old pan. The near ear hears a sound up to
+  0.67 ms first (measured: the near channel leads in 9 of 10 windows).
 - 5.1 (a flag in DirectSound's speaker state, +0x78 of [voice+0xD0]):
   the HRTF lookup folds an azimuth past 90 degrees onto the front
   (0x002C5553), and 0x002C520B shares the voice's power between the front
@@ -259,7 +261,21 @@ virtual addresses in the USA `default.xbe`.
   standard image, loaded each stage). On the Xbox the 3D mixbins pass
   through its effects on the way to the speakers; we route them straight
   to the speakers and run our own reverb for bin 10. The file is raw DSP
-  memory (no header at its start).
+  memory (no header at its start). Its code is scrambled as GunValkyrie's
+  is: `tools/dsp_image.py` finds the key routine in Orta's XBE (one
+  match) and can read it. Not measured yet, for want of the file here:
+  what the image's chain does with bins 6-9 (`tools/dsp_chain.py
+  default.xbe dsstdfx.bin`: halved, doubled, copied to the back pair?)
+  and whether its effect 0 is GunValkyrie's I3DL2 reverb (whose C port
+  needs Orta's DirectSound I3DL2 conversion, not looked up yet).
+- Pitch (0x002C37B6 -> 0x002C28B3): XAudioCalculatePitch (0x002C1302,
+  0x002C6926) is round(4096 log2(hz * (1 / 48000.0f))) with the x87's
+  rounding, 0 at 48 kHz; 0x002C705C adds a 3D voice's Doppler pitch and
+  holds the sum to -32767..8191, as GunValkyrie's 4134 does; flags
+  0x182000 give 0. The mixer steps by 2^(pitch / 4096) on a 16.16 cursor.
+- SetMixBinVolumes (0x002C2566 -> 0x002C17AE -> 0x002C15D9) stores the
+  volume of each mixbin named in a table by bin number (+0x30 + 4 bin)
+  and updates the voice: it never changes which bins a buffer feeds.
 - Voices: DSOUND allocates hardware voices at Play for DSBCAPS_LOCDEFER
   (0x40000) buffers (0x002C8CBB, allocator 0x002C5DBB) from two pools, 64
   3D voices (slots 0-63) and 192 2D voices (slots 64-255), set at
