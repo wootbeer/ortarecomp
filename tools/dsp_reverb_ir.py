@@ -49,7 +49,7 @@ BIN = lambda n: 0xC00 + 0x20 * n    # mixbin n as the effects address it
 PRESETS = {
     'play': (-1200, 0, 0.0, 1.65, 1.50, -1363, 0.008, -1153, 0.012, 100.0, 100.0, 5000.0),
     'title': (-1000, -6000, 0.0, 0.17, 0.10, -1204, 0.001, 207, 0.002, 100.0, 100.0, 5000.0),
-    # I3DL2's Bathroom preset: Orta's boss fight in episode 1
+    # I3DL2's Bathroom preset: Orta's episode 1 canyon (zone 4)
     'bathroom': (-1000, -1200, 0.0, 1.49, 0.54, -370, 0.007, 1030, 0.011, 100.0, 60.0, 5000.0),
 }
 INT_FIELDS = (0, 1, 5, 7)

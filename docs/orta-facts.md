@@ -177,10 +177,15 @@ virtual addresses in the USA `default.xbe`.
   default routing). 3D buffers (flags 0x40010) are most of the effects;
   the game calls SetI3DL2Source on them with direct 0, room 0 (full reverb
   send), occlusion LF ratio 0.25.
-- SetI3DL2Listener: room -10000 (reverb off) through episode 1's stage;
-  the I3DL2 Bathroom preset (-1000, -1200, 0, 1.49 s, 0.54, -370, 0.007,
-  1030, 0.011, 100, 60, 5000 Hz) from the boss cutscene (event
-  st01_ev5b) through the fight. DownloadEffectsImage gets a 30,720-byte
+- SetI3DL2Listener in episode 1 (a full play, logged once per change):
+  room -10000 (reverb off) from the stage's start; the I3DL2 Bathroom
+  preset (-1000, -1200, 0, 1.49 s, 0.54, -370, 0.007, 1030, 0.011, 100,
+  60, 5000 Hz) in zone 4, the canyon with the water channel (set as
+  st01_suiro loads, about 78 s of play); room -10000 again before the
+  boss cutscene (event st01_ev5b) and through the fight. Started at
+  zone 5 from the menu, the reverb stays off. In the canyon the send
+  peaks near 0 dB and the reverb's four channels -0.6 dB; with the dry
+  sound the output clipped in 3 of 413 seconds (+2.1 dBFS at worst). DownloadEffectsImage gets a 30,720-byte
   image each stage; SetEffectData is not called.
 - Headroom. A voice's default headroom is 600 mB unless it is 3D (flag
   0x10) or has flags 0x182000 (0x002C40C0), but the game sets 0 on every
