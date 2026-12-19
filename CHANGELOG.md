@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.1.21 (beta)
 
 ### Changed
 
@@ -21,8 +21,8 @@
     spread a little into the centre and back speakers, and the echo in
     rooms (the canyon in episode 1) is the Xbox's own reverb, set up by
     the game's own code, instead of ours.
-  - Doppler: a 3D sound moving towards or away from the camera now
-    rises or falls in pitch as the Xbox's sound library works it out
+  - Doppler: a 3D sound you fly towards or away from (or that moves
+    towards or away from you) now rises or falls in pitch as the Xbox's sound library works it out
     from the speeds the game gives it. Before, the speeds were ignored.
   - The sound mixer does the same work about a fifth faster (the same
     output to the bit).
