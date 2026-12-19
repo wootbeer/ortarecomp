@@ -232,6 +232,11 @@ void sub_002C4833(void)
     obj = guest_alloc(OBJ_SIZE);
     if (!id || !obj)
         RETURN(16, DSERR_OUTOFMEMORY);
+    /* DirectSound's default headroom (0x002C40C0, for buffers and streams
+     * alike): 0 for a 3D voice (0x10) or flags 0x182000, else 600 mB. The
+     * game sets 0 on its buffers itself (docs/orta-facts.md). */
+    if (!(flags & 0x182000) && !(flags & 0x10))
+        pdo_voice_set_headroom(id, 600);
     MEM32(obj + OBJ_TAG) = TAG_BUFFER;
     if (id < MAX_3D) {
         memset(&src3d[id], 0, sizeof src3d[id]);
@@ -365,24 +370,33 @@ static float fval(uint32_t v)
 
 /* Sound > 3D sound On (the default): mono 3D voices go through the Xbox's
  * own HRTF filters, as the APU placed them; Off pans them (equal power, on
- * Headphones the model head, on 5.1 around the corners). The
- * APU's scale for the taps is not known: / 512 sounded closest to the
- * console by ear (256 is 6 dB louder); PDO_HRTF=n divides by n instead,
- * PDO_HRTF=0 is the same as Off. DirectSound's lookup
- * (0x002C5497): elevation rounded to 6 degrees, azimuth folded to 0-180 and
- * rounded to 3 degrees (6 above 30 degrees of elevation, 12 above 60, 0 at
- * the poles), a uint16 index of 61 x 31 at 0x002DE590 to a pair of 32-byte
- * entries at 0x002CCFD0 + index * 32. An entry is 31 sign-magnitude taps
+ * Headphones the model head, on 5.1 around the corners). DirectSound's
+ * lookup (0x002C5497): elevation rounded to 6 degrees, azimuth folded to
+ * 0-180 and rounded to 3 degrees (6 above 30 degrees of elevation, 12
+ * above 60, 0 at the poles), a uint16 index of 61 x 31 at 0x002DE590 to a
+ * pair of 32-byte entries at 0x002CCFD0 + index * 32. An entry is 31 taps
  * (the newest sample first) and, in the pair's first entry, the delay in
  * 48 kHz samples. The first entry is the ear away from the sound (the
- * delay, the head's shadow), the second the ear facing it (0x002C7551
- * sends the pair to the APU by the azimuth's sign). */
+ * delay, the head's shadow), the second the ear facing it. 0x002C7551
+ * sends the pair to the APU as it is: two taps of each ear a word
+ * (methods 0x400-0x438), the last taps and the delay, signed by the side
+ * the sound is on, as a whole number of samples in the top 7 bits of
+ * 0x43C. So the taps are the chip's own format: a minifloat, sign, 3 bits
+ * of exponent and 4 of mantissa, m or (16 + m) << (e - 1) in 2048ths
+ * (0x7F = 31/32), as measured on retail hardware (Ryzee119's
+ * xbox-apu-hrtf and the probes behind hakuX-lr; facts only; found for
+ * GunValkyrie Recomp). Read as sign-magnitude / 512 before, the far ear
+ * was the louder one at low frequencies. The level is the format's own,
+ * / 2048: where the Xbox's DSP effects chain then takes the 3D bins is
+ * not measured for Orta yet (docs/orta-facts.md), so they reach the front
+ * pair as they are. PDO_HRTF=n divides by n instead, PDO_HRTF=0 is the
+ * same as Off. */
 static float hrtf_scale(void)
 {
     static float scale = -1.0f;
     if (scale < 0.0f) {
         const char *e = getenv("PDO_HRTF");
-        scale = e ? (float)(atoi(e) > 0 ? atoi(e) : 0) : 512.0f;
+        scale = e ? (float)(atoi(e) > 0 ? atoi(e) : 0) : 2048.0f;
         if (e)
             SDL_Log("dsound: PDO_HRTF: %s %g", scale > 0.0f ? "HRTF taps /" : "off,", scale);
     }
@@ -420,7 +434,9 @@ static void hrtf_filters(float az, float el, float scale, bool surround, float h
         uint32_t ent = pair + 32u * (uint32_t)k;
         for (int i = 0; i < PDO_HRTF_TAPS; i++) {
             uint8_t b = MEM8(ent + (uint32_t)i);
-            h[ear][i] = (float)(b & 0x80 ? -(int)(b & 0x7F) : (int)b) / scale;
+            int x = (b >> 4) & 7, m = b & 15;
+            float v = (float)(x ? (16 + m) << (x - 1) : m) / scale;
+            h[ear][i] = b & 0x80 ? -v : v;
         }
         delay[ear] = k == 0 ? (float)(MEM8(pair + 31u) & 0x7F) : 0.0f;
     }
@@ -504,7 +520,8 @@ static void apply_3d(int id)
     }
     /* Headphones (a model head) and 5.1 (around four speakers), the output
      * setting: both need ahead or behind too. */
-    if (pdo_settings_get()->audio_out != PDO_AUDIO_STEREO) {
+    if (pdo_settings_get()->audio_out == PDO_AUDIO_HEADPHONES ||
+        pdo_settings_get()->audio_out == PDO_AUDIO_SURROUND) {
         float fz = 0.0f;
         const float fr[3] = { 0.0f, 0.0f, 1.0f };
         const float *ff = src3d[id].mode == DS3DMODE_HEADRELATIVE ? fr : f;
@@ -1076,8 +1093,8 @@ void sub_002C242A(void)
 }
 
 /* IDirectSoundBuffer_SetMixBinVolumes(pBuf, pMixBins): new volumes for the
- * listed bins. Our voices hold only the bins they route to, so this sets
- * the same list (the game passes the whole set). */
+ * listed bins. DirectSound keeps a volume per mixbin number (0x002C15D9);
+ * it does not change which bins the buffer feeds. */
 void sub_002C2566(void)
 {
     int id = voice_of(ARG(0));
@@ -1091,7 +1108,7 @@ void sub_002C2566(void)
             bins[n].bin = MEM32(pairs + i * 8);
             bins[n].volume = (int32_t)MEM32(pairs + i * 8 + 4);
         }
-        pdo_voice_set_bins(id, bins, n);
+        pdo_voice_set_bin_volumes(id, bins, n);
         if (n && test_ac3())
             movie51_route(ARG(0), bins[0].bin);
     }
@@ -1241,6 +1258,8 @@ void sub_002C4A34(void)
     obj = guest_alloc(STR_SIZE);
     if (!s->voice || !obj)
         RETURN(8, DSERR_OUTOFMEMORY);
+    if (!(MEM32(desc) & 0x182000) && !(MEM32(desc) & 0x10))  /* the default headroom, above */
+        pdo_voice_set_headroom(s->voice, 600);
     s->obj = obj;
     s->max_packets = MEM32(desc + 4) ? MEM32(desc + 4) : 1;
     if (s->max_packets > STREAM_PACKETS)

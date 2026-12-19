@@ -67,7 +67,7 @@ typedef struct pdo_settings {
     int  pic_contrast;      /* 50..150 % */
     int  pic_gamma;         /* 50..200: 100 as is, more brightens the midtones */
     int  pic_saturation;    /* 0..200 % */
-    int  audio_out;         /* PDO_AUDIO_*: stereo; headphones (with hrtf off, a model head);
+    int  audio_out;         /* PDO_AUDIO_*: stereo; mono; headphones (with hrtf off, a model head);
                                or 5.1, 3D sounds around four speakers (mixer.c) */
     bool hrtf;              /* 3D sounds through the Xbox's HRTF filters (on 5.1 shared front and
                                back), else a pan, the model head or the corners (dsound_hle.c) */
@@ -88,7 +88,7 @@ static inline const char *pdo_aspect_name(int a)
     return a == PDO_ASPECT_16_9 ? "16:9" : a == PDO_ASPECT_21_9 ? "21:9" : a == PDO_ASPECT_16_10 ? "16:10" : "4:3";
 }
 enum { PDO_STEREO_OFF, PDO_STEREO_SBS, PDO_STEREO_VR, PDO_STEREO_ANAGLYPH, PDO_STEREO_COUNT };
-enum { PDO_AUDIO_STEREO, PDO_AUDIO_HEADPHONES, PDO_AUDIO_SURROUND, PDO_AUDIO_COUNT };
+enum { PDO_AUDIO_STEREO, PDO_AUDIO_MONO, PDO_AUDIO_HEADPHONES, PDO_AUDIO_SURROUND, PDO_AUDIO_COUNT };
 /* Android's on-screen controls: hidden while a gamepad is connected, always shown, or never. */
 enum { PDO_TOUCH_AUTO, PDO_TOUCH_ALWAYS, PDO_TOUCH_OFF, PDO_TOUCH_COUNT };
 /* The whole picture with bars; stretched to the window; zoomed to fill it,

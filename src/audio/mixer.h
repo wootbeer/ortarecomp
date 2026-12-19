@@ -81,7 +81,11 @@ void pdo_voice_set_loop_region(int id, uint32_t start, uint32_t length);
 void pdo_voice_set_volume(int id, int32_t hundredths_db);
 void pdo_voice_set_headroom(int id, uint32_t hundredths_db);
 void pdo_voice_set_frequency(int id, uint32_t hz);   /* 0 = the format's rate */
+/* SetMixBins: the bins the voice feeds, and their volumes. */
 void pdo_voice_set_bins(int id, const pdo_voice_bin *bins, int count);
+/* SetMixBinVolumes: new volumes for the bins the voice already feeds;
+ * bins it does not feed are ignored, as DirectSound does. */
+void pdo_voice_set_bin_volumes(int id, const pdo_voice_bin *bins, int count);
 /* Extra gains from 3D positioning (DSBCAPS_CTRL3D voices), left and right;
  * 1, 1 means none. Applied on top of the mixbin volumes. */
 void pdo_voice_set_3d(int id, float left, float right);

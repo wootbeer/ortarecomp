@@ -1040,7 +1040,7 @@ static float value_of(int item, char *v, size_t n)
             snprintf(v, n, "Off");
         return s->rumble / 100.0f;
     case ITEM_3D: {
-        static const char *outs[PDO_AUDIO_COUNT] = { "Stereo", "Headphones", "5.1" };
+        static const char *outs[PDO_AUDIO_COUNT] = { "Stereo", "Mono", "Headphones", "5.1" };
         snprintf(v, n, "%s", outs[s->audio_out]);
         break;
     }
@@ -1201,7 +1201,8 @@ static const char *help_of(int item)
     case ITEM_TOUCH_SIZE: return "Size of the on-screen controls.";
     case ITEM_TOUCH_ALPHA: return "Opacity of the on-screen controls.";
     case ITEM_3D: {
-        static const char *helps[PDO_AUDIO_COUNT] = { "Two speakers or a TV.", "Headphones: sounds around you.",
+        static const char *helps[PDO_AUDIO_COUNT] = { "Two speakers or a TV.", "One speaker: both sides as one.",
+                                                      "Headphones: sounds around you.",
                                                       "5.1 speakers: sound all around." };
         return helps[pdo_settings_get()->audio_out];
     }

@@ -1,8 +1,10 @@
 /*
  * Software voice mixer. See mixer.h.
  *
- * Output: stereo (the speaker bins folded to two), or 5.1, the bins as they
- * are: SDL's 5.1 order (FL, FR, FC, LFE, BL, BR) is the Xbox's bin order.
+ * Output: stereo or mono (the speaker bins folded as the Xbox's encoder
+ * DSP folds them), or 5.1, the bins as they are (LFE low-passed as the
+ * Xbox's AC-3 encoder does): SDL's 5.1 order (FL, FR, FC, LFE, BL, BR) is
+ * the Xbox's bin order.
  *
  * Debugging switches (environment):
  *   PDO_AUDIO_DUMP=file.wav   record exactly what is mixed (float, the output's channels)
@@ -24,9 +26,11 @@
 #define BLOCK_FRAMES   256
 #define XADPCM_BLOCK   36      /* bytes per channel per block */
 #define MAX_PACKETS    64
-/* Mixing columns: the speaker bins, then the reverb send. */
-#define SEND           PDO_BIN_SPEAKERS
-#define COLUMNS        (PDO_BIN_SPEAKERS + 1)
+#define RING           32      /* the interpolator's window, frames (a power of 2) */
+/* Mixing columns: mixbins 0-10, the speaker bins, the 3D bins (6-9; no
+ * voice feeds them yet: docs/orta-facts.md) and the reverb send. */
+#define SEND           PDO_BIN_I3DL2
+#define COLUMNS        (PDO_BIN_I3DL2 + 1)
 
 typedef struct packet {
     uint32_t addr, bytes, tag;
@@ -60,14 +64,39 @@ typedef struct voice {
     bool           hrtf;
     float          hrtf_front, hrtf_back;            /* 5.1: the front and back pairs' gains */
     float          hrtf_h[2][PDO_HRTF_TAPS];
+    /* As the chip does, latched at each 32-sample frame and glided across
+     * it like the gains: the taps and the delays. */
+    float          hrtf_from[2][PDO_HRTF_TAPS], hrtf_to[2][PDO_HRTF_TAPS];
+    float          delay_from[2], delay_to[2];
+    float          ramp_t;                           /* this sample's place in the glide */
     float          hrtf_x[2][PDO_HRTF_TAPS];         /* each ear's input, newest first */
     float          direct, room;        /* I3DL2 source levels, linear */
     float          dist;                /* 3D distance gain, linear */
     double         step;                /* frames per output frame */
     float          gain[2][COLUMNS];
+    /* What the voice processor does with them: each route's gain (volume,
+     * headroom and gain[][] together) as its attenuation curve gives it
+     * (target), and glided over each 32-sample frame from the last frame's
+     * (from -> to). */
+    float          target[2][COLUMNS], from[2][COLUMNS], to[2][COLUMNS];
+    bool           target_dirty, ramp_reset;
+    /* Started: the chip takes a voice up at its next 32-sample frame,
+     * from its first sample; until then it neither sounds nor moves. */
+    bool           wait_frame;
     /* ADPCM: the last decoded block, both channels */
     int32_t        cached_block;
+    uint32_t       cached_data;
     int16_t        cache[2][72];
+    /* The interpolator's window: the voice's frames in the order it plays
+     * them (loop laps and packets joined), numbered from abase = frame 0 of
+     * the buffer's current lap or the head packet. Frames [rlo, ra) are in
+     * the ring; the reader is at frame rd_f of the buffer, or of packet
+     * rd_q after the head. */
+    float          ring[2][RING];
+    int64_t        abase, rlo, ra;
+    uint32_t       rd_f;
+    int            rd_q;
+    bool           rd_reset;
     /* Packet queue (streams): the head packet is desc.data/desc.bytes. */
     bool           queued;
     packet         q[MAX_PACKETS];
@@ -77,16 +106,92 @@ typedef struct voice {
 } voice;
 
 static voice voices[MAX_VOICES];
+
+/* The voice processor's resampler: an eight-point Lagrange interpolator,
+ * frames -3..+4 around a 16.16 cursor, its weights tabled for 256 steps of
+ * the fraction and rounded to 1/65536, blended between adjacent steps; a
+ * whole frame is taken as it is. Measured on retail hardware (the probes
+ * behind hakuX-lr's resample.c and xemu pull request 3105, as summed up by
+ * the Ninja Gaiden Black native port; facts only). */
+static float lagrange[257][8];
+
+/* The voice processor's attenuation, measured on retail hardware (the
+ * probes behind hakuX-lr's vp.c, as the Ninja Gaiden Black native port
+ * sums them up; facts only). DirectSound writes a route's level as
+ * min(floor(-mB * 64 / 100), 0xFFF), 1/64 dB steps; the chip turns that
+ * into a gain in 1/16384: straight lines between whole decibels through
+ * round(4095 * 10^(-k / 20)), rounded down, and from 48 dB a straight line
+ * to nothing at 63 dB. */
+static uint32_t att_nodes[64];
+
+static float hw_gain(float lin)
+{
+    uint32_t att, n0, n1;
+    double mb;
+
+    if (lin >= 1.0f)
+        return 1.0f;
+    if (lin <= 0.0f)
+        return 0.0f;
+    mb = 2000.0 * log10((double)lin);
+    att = -mb * 64.0 / 100.0 >= 4095.0 ? 0xFFF : (uint32_t)floor(-mb * 64.0 / 100.0);
+    if (att == 0)
+        return 1.0f;
+    if (att >= 63 * 64)
+        return 0.0f;
+    n0 = att_nodes[att >> 6];
+    n1 = att_nodes[(att >> 6) + 1];
+    return (float)((256 * n0 - 4 * (n0 - n1) * (att & 63)) >> 6) / 16384.0f;
+}
+
+/* The sample's place in the voice processor's 32-sample frame. */
+static uint32_t hw_phase;
+
+/* At a frame's start: the routes glide from where the last frame ended to
+ * the voice's levels now; a voice that starts glides up from silence. */
+static void ramp_frame(voice *v)
+{
+    if (v->target_dirty) {
+        float g = v->volume * v->headroom;
+        for (int ch = 0; ch < 2; ch++)
+            for (int b = 0; b < COLUMNS; b++)
+                v->target[ch][b] = hw_gain(g * v->gain[ch][b]);
+        v->target_dirty = false;
+    }
+    if (v->ramp_reset) {
+        memset(v->to, 0, sizeof v->to);
+        v->ramp_reset = false;
+    }
+    memcpy(v->from, v->to, sizeof v->from);
+    memcpy(v->to, v->target, sizeof v->to);
+    if (v->hrtf) {
+        memcpy(v->hrtf_from, v->hrtf_to, sizeof v->hrtf_from);
+        memcpy(v->hrtf_to, v->hrtf_h, sizeof v->hrtf_to);
+        memcpy(v->delay_from, v->delay_to, sizeof v->delay_from);
+        memcpy(v->delay_to, v->ear_delay, sizeof v->delay_to);
+    }
+}
+
+/* The routes' gains at a sample n (0..31) of the frame. */
+static void ramp_gains(voice *v, uint32_t n, float rg[2][COLUMNS])
+{
+    float t = (float)(n + 1) / 32.0f;
+    v->ramp_t = t;
+    for (int ch = 0; ch < v->desc.channels; ch++)
+        for (int b = 0; b < COLUMNS; b++)
+            rg[ch][b] = v->from[ch][b] + (v->to[ch][b] - v->from[ch][b]) * t;
+}
 static SDL_Mutex *lock;
 static SDL_AudioStream *stream;
 static int out_channels = 2;        /* 2, or 6 for 5.1 */
+static bool out_mono;               /* 2 channels, both the mono fold */
 static SDL_Thread *pacer;
 static SDL_AtomicInt pacer_quit;
 
 static SDL_IOStream *dump;
 static Uint64 dump_frames;
 static bool stats;
-static float stat_peak;
+static float stat_peak, stat_send, stat_room;  /* peaks: output, reverb in, reverb out */
 static Uint64 stat_clipped, stat_frames;
 
 /* ── Helpers ──────────────────────────────────────────────────────────── */
@@ -120,13 +225,16 @@ static uint32_t frame_bytes(const voice *v)
     return (v->desc.format == PDO_FMT_PCM8 ? 1 : 2) * (uint32_t)v->desc.channels;
 }
 
+static uint32_t frames_of(const voice *v, uint32_t bytes)
+{
+    if (v->desc.format == PDO_FMT_XADPCM)
+        return bytes / (XADPCM_BLOCK * (uint32_t)v->desc.channels) * spb(v);
+    return bytes / frame_bytes(v);
+}
+
 static uint32_t total_frames(const voice *v)
 {
-    if (!v->desc.data)
-        return 0;
-    if (v->desc.format == PDO_FMT_XADPCM)
-        return v->desc.bytes / (XADPCM_BLOCK * (uint32_t)v->desc.channels) * spb(v);
-    return v->desc.bytes / frame_bytes(v);
+    return v->desc.data ? frames_of(v, v->desc.bytes) : 0;
 }
 
 static uint32_t bytes_to_frames(const voice *v, uint32_t bytes)
@@ -143,9 +251,25 @@ static uint32_t frames_to_bytes(const voice *v, uint32_t frames)
     return frames * frame_bytes(v);
 }
 
+/* A rate in Hz as the chip plays it: DirectSound's SetFrequency
+ * (0x002C28B3) makes it a pitch in 4096ths of an octave with
+ * XAudioCalculatePitch (0x002C1302, 0x002C6926), 4096 log2(hz * (1 /
+ * 48000.0f)) rounded to nearest (0 at 48 kHz), clamped to -32767..8191
+ * (0x002C705C), and the voice processor steps 2^(pitch / 4096) frames a
+ * sample on a 16.16 cursor. */
 static void update_step(voice *v, uint32_t hz)
 {
-    v->step = (double)(hz ? hz : v->desc.sample_rate) / PDO_MIX_RATE;
+    uint32_t rate = hz ? hz : v->desc.sample_rate;
+    double pitch;
+
+    if (rate == 48000 || !rate) {
+        v->step = rate ? 1.0 : 0.0;
+        return;
+    }
+    pitch = nearbyint(4096.0 * log2((double)rate * (double)(1.0f / 48000.0f)));
+    if (pitch > 8191.0) pitch = 8191.0;
+    if (pitch < -32767.0) pitch = -32767.0;
+    v->step = nearbyint(exp2(pitch / 4096.0) * 65536.0) / 65536.0;
 }
 
 /* ── Headphones: a spherical head ─────────────────────────────────────
@@ -182,19 +306,22 @@ static void ears_process(voice *v, float s, float e[2])
         float d = v->ear_delay_now[ear], t = v->ear_delay[ear], x, y;
         uint32_t i;
         float f;
-        /* Glide to a new delay (a jump clicks): under 0.1 sample a sample. */
-        d += t - d > 0.05f ? 0.05f : t - d < -0.05f ? -0.05f : t - d;
+        if (v->hrtf)        /* the chip's: across the 32-sample frame */
+            d = v->delay_from[ear] + (v->delay_to[ear] - v->delay_from[ear]) * v->ramp_t;
+        else                /* the model head: under 0.1 sample a sample (a jump clicks) */
+            d += t - d > 0.05f ? 0.05f : t - d < -0.05f ? -0.05f : t - d;
         v->ear_delay_now[ear] = d;
         i = (uint32_t)d;
         f = d - (float)i;
         x = v->ear_line[(v->ear_pos - i) & 63];
         x += (v->ear_line[(v->ear_pos - i - 1) & 63] - x) * f;
         if (v->hrtf) {
-            float *h = v->hrtf_h[ear], *in = v->hrtf_x[ear], acc = 0.0f;
+            const float *h0 = v->hrtf_from[ear], *h1 = v->hrtf_to[ear];
+            float *in = v->hrtf_x[ear], acc = 0.0f, rt = v->ramp_t;
             memmove(in + 1, in, sizeof(float) * (PDO_HRTF_TAPS - 1));
             in[0] = x;
             for (int k = 0; k < PDO_HRTF_TAPS; k++)
-                acc += h[k] * in[k];
+                acc += (h0[k] + (h1[k] - h0[k]) * rt) * in[k];
             e[ear] = acc;
             continue;
         }
@@ -238,6 +365,8 @@ static float side_gain(const voice *v, uint32_t bin)
 static void update_gains(voice *v)
 {
     bool sends = false;
+
+    v->target_dirty = true;
     float dist = v->desc.positional ? v->dist : 1.0f;
 
     memset(v->gain, 0, sizeof v->gain);
@@ -298,10 +427,10 @@ static const int16_t ima_steps[89] = {
 };
 static const int8_t ima_index[16] = { -1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8 };
 
-static void decode_block(voice *v, uint32_t block)
+static void decode_block(voice *v, uint32_t data, uint32_t block)
 {
     int chs = v->desc.channels;
-    const uint8_t *b = guest(v->desc.data + block * XADPCM_BLOCK * (uint32_t)chs);
+    const uint8_t *b = guest(data + block * XADPCM_BLOCK * (uint32_t)chs);
     uint32_t n = spb(v);
 
     for (int ch = 0; ch < chs; ch++) {
@@ -333,25 +462,107 @@ static void decode_block(voice *v, uint32_t block)
         }
     }
     v->cached_block = (int32_t)block;
+    v->cached_data = data;
 }
 
-static float sample_at(voice *v, int ch, uint32_t frame)
+static float sample_at(voice *v, uint32_t data, int ch, uint32_t frame)
 {
     switch (v->desc.format) {
     case PDO_FMT_PCM8:
-        return ((float)guest(v->desc.data)[frame * v->desc.channels + ch] - 128.0f) / 128.0f;
+        return ((float)guest(data)[frame * v->desc.channels + ch] - 128.0f) / 128.0f;
     case PDO_FMT_PCM16: {
-        const uint8_t *p = guest(v->desc.data) + (frame * v->desc.channels + ch) * 2;
+        const uint8_t *p = guest(data) + (frame * v->desc.channels + ch) * 2;
         return (float)(int16_t)(p[0] | p[1] << 8) / 32768.0f;
     }
     case PDO_FMT_XADPCM: {
         uint32_t block = frame / spb(v);
-        if ((int32_t)block != v->cached_block)
-            decode_block(v, block);
+        if ((int32_t)block != v->cached_block || data != v->cached_data)
+            decode_block(v, data, block);
         return (float)v->cache[ch][frame % spb(v)] / 32768.0f;
     }
     }
     return 0.0f;
+}
+
+/* The next frame the voice plays after the reader's: false at the end of
+ * a buffer that does not loop, or of the packets queued so far. */
+static bool read_frame(voice *v, float f[2])
+{
+    uint32_t data, n;
+
+    if (v->queued) {
+        for (;;) {
+            const packet *p;
+            if (v->rd_q >= v->q_count)
+                return false;
+            p = &v->q[(v->q_head + v->rd_q) % MAX_PACKETS];
+            n = frames_of(v, p->bytes);
+            if (v->rd_f < n) {
+                data = p->addr;
+                break;
+            }
+            v->rd_q++;
+            v->rd_f = 0;
+        }
+    } else {
+        uint32_t total = total_frames(v), ls, le;
+        ls = v->looping ? v->loop_start : 0;
+        le = (v->looping && v->loop_len) ? v->loop_start + v->loop_len : total;
+        if (le > total) le = total;
+        if (ls >= le) ls = 0;
+        if (v->rd_f >= le) {
+            if (!v->looping || ls >= le)
+                return false;
+            v->rd_f = ls;
+        }
+        data = v->desc.data;
+    }
+    for (int ch = 0; ch < v->desc.channels; ch++)
+        f[ch] = sample_at(v, data, ch, v->rd_f);
+    v->rd_f++;
+    return true;
+}
+
+static float ring_at(const voice *v, int ch, int64_t a)
+{
+    return a >= v->rlo && a < v->ra ? v->ring[ch][a & (RING - 1)] : 0.0f;
+}
+
+/* The voice's channel ch at its cursor (frame pos of the buffer's lap or
+ * the head packet), through the interpolator. */
+static float interp(voice *v, int ch, double pos)
+{
+    uint32_t f0 = (uint32_t)pos;
+    uint32_t frac = (uint32_t)((pos - (double)f0) * 65536.0);
+    int64_t a = v->abase + f0;
+    const float *w0, *w1;
+    float t, acc = 0.0f;
+
+    if (v->rd_reset) {      /* a new start: no frames before it */
+        v->abase = 0;
+        v->rlo = v->ra = a = f0;
+        v->rd_f = f0;
+        v->rd_q = 0;
+        v->rd_reset = false;
+    }
+    while (v->ra <= a + 4) {
+        float f[2];
+        if (!read_frame(v, f))
+            break;
+        for (int c = 0; c < v->desc.channels; c++)
+            v->ring[c][v->ra & (RING - 1)] = f[c];
+        v->ra++;
+        if (v->ra - v->rlo > RING)
+            v->rlo = v->ra - RING;
+    }
+    if (!frac)
+        return ring_at(v, ch, a);
+    w0 = lagrange[frac >> 8];
+    w1 = lagrange[(frac >> 8) + 1];
+    t = (float)(frac & 255) / 256.0f;
+    for (int k = 0; k < 8; k++)
+        acc += (w0[k] + (w1[k] - w0[k]) * t) * ring_at(v, ch, a + k - 3);
+    return acc;
 }
 
 /* ── Mixing ───────────────────────────────────────────────────────────── */
@@ -373,6 +584,11 @@ static void pop_head(voice *v, bool flushed)
 {
     packet p = v->q[v->q_head];
 
+    v->abase += frames_of(v, p.bytes);
+    if (v->rd_q > 0)
+        v->rd_q--;
+    else
+        v->rd_reset = true;
     v->q_head = (v->q_head + 1) % MAX_PACKETS;
     v->q_count--;
     load_head(v);
@@ -381,15 +597,12 @@ static void pop_head(voice *v, bool flushed)
 }
 
 /* A packet-queue voice: play the head packet, moving to the next one at its
- * end without a gap (the fraction of a frame carries over). Interpolation
- * does not look across a packet boundary. */
+ * end without a gap (the fraction of a frame carries over); the
+ * interpolator reads on into the packets queued after it. */
 static void mix_queue(voice *v, float bins[][COLUMNS], int frames)
 {
-    float g = v->volume * v->headroom;
-
     for (int i = 0; i < frames; i++) {
-        uint32_t total, f0, f1;
-        float t;
+        uint32_t total;
 
         while (v->q_count && v->pos >= (total = total_frames(v))) {
             v->pos -= total;
@@ -397,26 +610,31 @@ static void mix_queue(voice *v, float bins[][COLUMNS], int frames)
         }
         if (!v->q_count) {
             v->pos = 0;
+            v->rd_reset = true;
             return;
         }
-        total = total_frames(v);
-        f0 = (uint32_t)v->pos;
-        f1 = f0 + 1 < total ? f0 + 1 : f0;
-        t = (float)(v->pos - f0);
+        uint32_t n = (hw_phase + (uint32_t)i) & 31;
+        float rg[2][COLUMNS];
+        if (v->wait_frame) {
+            if (n)
+                continue;
+            v->wait_frame = false;
+        }
+        if (!n)
+            ramp_frame(v);
+        ramp_gains(v, n, rg);
         for (int ch = 0; ch < v->desc.channels; ch++) {
-            float s = sample_at(v, ch, f0);
-            s += (sample_at(v, ch, f1) - s) * t;
-            s *= g;
+            float s = interp(v, ch, v->pos);
             if (v->ears) {          /* headphones: through the head; the reverb send as is */
                 float e[2];
                 ears_process(v, s, e);
                 for (int b = 0; b < SEND; b++)
-                    bins[i][b] += ear_mix((uint32_t)b, e) * v->gain[ch][b];
-                bins[i][SEND] += s * v->gain[ch][SEND];
+                    bins[i][b] += ear_mix((uint32_t)b, e) * rg[ch][b];
+                bins[i][SEND] += s * rg[ch][SEND];
                 continue;
             }
             for (int b = 0; b < COLUMNS; b++)
-                bins[i][b] += s * v->gain[ch][b];
+                bins[i][b] += s * rg[ch][b];
         }
         v->pos += v->step;
     }
@@ -426,7 +644,6 @@ static void mix_voice(voice *v, float bins[][COLUMNS], int frames)
 {
     uint32_t total = total_frames(v);
     uint32_t ls, le;
-    float g = v->volume * v->headroom;
 
     if (!total)
         return;
@@ -436,9 +653,12 @@ static void mix_voice(voice *v, float bins[][COLUMNS], int frames)
     if (ls >= le) ls = 0;
 
     for (int i = 0; i < frames; i++) {
-        uint32_t f0, f1;
-        float t;
-
+        uint32_t n = (hw_phase + (uint32_t)i) & 31;
+        if (v->wait_frame) {
+            if (n)
+                continue;
+            v->wait_frame = false;
+        }
         /* Wrap before taking this frame's sample, not instead of it:
          * skipping the frame left one silent output sample per lap of a
          * looping buffer, a click ~2.7 times a second under streamed music
@@ -449,28 +669,29 @@ static void mix_voice(voice *v, float bins[][COLUMNS], int frames)
                 return;
             }
             v->pos -= (le - ls);
-            if (v->pos < ls) v->pos = ls;
+            v->abase += le - ls;
+            if (v->pos < ls) {
+                v->pos = ls;
+                v->rd_reset = true;
+            }
         }
-        f0 = (uint32_t)v->pos;
-        f1 = f0 + 1;
-        t = (float)(v->pos - f0);
-        if (f1 >= le)
-            f1 = v->looping ? ls : f0;
 
+        float rg[2][COLUMNS];
+        if (!n)
+            ramp_frame(v);
+        ramp_gains(v, n, rg);
         for (int ch = 0; ch < v->desc.channels; ch++) {
-            float s = sample_at(v, ch, f0);
-            s += (sample_at(v, ch, f1) - s) * t;
-            s *= g;
+            float s = interp(v, ch, v->pos);
             if (v->ears) {          /* headphones: through the head; the reverb send as is */
                 float e[2];
                 ears_process(v, s, e);
                 for (int b = 0; b < SEND; b++)
-                    bins[i][b] += ear_mix((uint32_t)b, e) * v->gain[ch][b];
-                bins[i][SEND] += s * v->gain[ch][SEND];
+                    bins[i][b] += ear_mix((uint32_t)b, e) * rg[ch][b];
+                bins[i][SEND] += s * rg[ch][SEND];
                 continue;
             }
             for (int b = 0; b < COLUMNS; b++)
-                bins[i][b] += s * v->gain[ch][b];
+                bins[i][b] += s * rg[ch][b];
         }
         v->pos += v->step;
     }
@@ -500,6 +721,42 @@ static void write_dump_header(void)
     SDL_SeekIO(dump, 0, SDL_IO_SEEK_END);
 }
 
+/* 5.1 on the Xbox is Dolby Digital only, and its AC-3 encoder (the EP
+ * DSP) low-passes the LFE channel before coding it: four cascaded
+ * direct-form-I biquads, switched on by DirectSound's parameter block
+ * (found in GunValkyrie Recomp, XDK 4134; the same chip). That is the AC-3 standard's encoder note, an 8th
+ * order elliptic filter at 120 Hz. Its coefficients are in the chip's ROM,
+ * not in the game, so the ripple and stop band are tools/lfe_filter.py's
+ * choice (0.1 dB, 80 dB): gain never above 0 dB. Double precision, as the
+ * EP keeps its own error feedback for this filter. */
+static const double lfe_sos[4][5] = {   /* b0, b1, b2, a1, a2 */
+    { 9.8971985107260412e-05, -0.00019703295573479039, 9.8971985107260439e-05, -1.9881104554205733, 0.98816170647140378 },
+    { 1, -1.9987465017111001, 1.0000000000000002, -1.9914324896130544, 0.99156229491165926 },
+    { 1, -1.9993629710349323, 1, -1.9953190989152105, 0.99553253533959918 },
+    { 1, -1.9995009059696862, 1.0000000000000002, -1.9984012638472823, 0.9986599224031254 },
+};
+static double lfe_state[4][4];          /* x1, x2, y1, y2 per section */
+
+static float lfe_lowpass(float in)
+{
+    double x = in;
+
+    for (int s = 0; s < 4; s++) {
+        const double *c = lfe_sos[s];
+        double *z = lfe_state[s];
+        double y = c[0] * x + c[1] * z[0] + c[2] * z[1] - c[3] * z[2] - c[4] * z[3];
+
+        if (fabs(y) < 1e-25)            /* -500 dB: never slow denormals in silence */
+            y = 0.0;
+        z[1] = z[0];
+        z[0] = x;
+        z[3] = z[2];
+        z[2] = y;
+        x = y;
+    }
+    return (float)x;
+}
+
 /* frames of chs floats (2 or 6). */
 static void mix_block(float *out, int frames, int chs)
 {
@@ -521,6 +778,7 @@ static void mix_block(float *out, int frames, int chs)
             else
                 mix_voice(&voices[i], bins, frames);
         }
+    hw_phase = (hw_phase + (uint32_t)frames) & 31;
 
     /* The mixbins' headroom. DirectSound's start-up (0x002C3B2A fills the
      * table, 0x002C67C6 writes it to the APU, 0x002C6304 per bin) gives
@@ -532,32 +790,45 @@ static void mix_block(float *out, int frames, int chs)
         for (int c = 0; c < COLUMNS; c++)
             bins[i][c] *= 0.5f;
 
+    for (int i = 0; i < frames; i++)
+        send[i] = bins[i][SEND];
+    if (stats)
+        for (int i = 0; i < frames; i++)
+            if (fabsf(send[i]) > stat_send) stat_send = fabsf(send[i]);
     if (chs == 6) {
-        /* 5.1: the speaker bins as they are, the reverb's two channels
-         * around the room (front and back, each -3 dB). */
+        /* 5.1: the speaker bins as they are (LFE low-passed), the reverb's
+         * two channels around the room (front and back, each -3 dB). */
         memset(room, 0, sizeof(float) * 2 * (size_t)frames);
-        for (int i = 0; i < frames; i++) {
-            memcpy(out + i * 6, bins[i], 6 * sizeof(float));
-            send[i] = bins[i][SEND];
-        }
         pdo_reverb_process(send, room, frames, PDO_MIX_RATE);
         for (int i = 0; i < frames; i++) {
+            memcpy(out + i * 6, bins[i], 6 * sizeof(float));
+            out[i * 6 + PDO_BIN_LOW_FREQUENCY] = lfe_lowpass(bins[i][PDO_BIN_LOW_FREQUENCY]);
             out[i * 6 + PDO_BIN_FRONT_LEFT] += k * room[i * 2];
             out[i * 6 + PDO_BIN_FRONT_RIGHT] += k * room[i * 2 + 1];
             out[i * 6 + PDO_BIN_BACK_LEFT] += k * room[i * 2];
             out[i * 6 + PDO_BIN_BACK_RIGHT] += k * room[i * 2 + 1];
         }
     } else {
-        /* Fold the speaker bins to stereo. LFE is not folded in, as a
-         * stereo receiver would drop it too. Then the reverb on the send. */
+        /* Fold the speaker bins to stereo as the Xbox's encoder DSP (EP)
+         * folds them, LFE left out: L = FL + k C + k BL, R = FR + k C +
+         * k BR; then the reverb's two channels; mono, both channels
+         * (L + R) / 2. */
+        memset(room, 0, sizeof(float) * 2 * (size_t)frames);
+        pdo_reverb_process(send, room, frames, PDO_MIX_RATE);
         for (int i = 0; i < frames; i++) {
             float *b = bins[i];
-            out[i * 2] = b[PDO_BIN_FRONT_LEFT] + k * b[PDO_BIN_FRONT_CENTER] + k * b[PDO_BIN_BACK_LEFT];
-            out[i * 2 + 1] = b[PDO_BIN_FRONT_RIGHT] + k * b[PDO_BIN_FRONT_CENTER] + k * b[PDO_BIN_BACK_RIGHT];
-            send[i] = b[SEND];
+            float l = b[PDO_BIN_FRONT_LEFT] + k * b[PDO_BIN_FRONT_CENTER] + k * b[PDO_BIN_BACK_LEFT] + room[i * 2];
+            float r = b[PDO_BIN_FRONT_RIGHT] + k * b[PDO_BIN_FRONT_CENTER] + k * b[PDO_BIN_BACK_RIGHT] + room[i * 2 + 1];
+
+            if (out_mono)
+                l = r = 0.5f * (l + r);
+            out[i * 2] = l;
+            out[i * 2 + 1] = r;
         }
-        pdo_reverb_process(send, out, frames, PDO_MIX_RATE);
     }
+    if (stats)
+        for (int i = 0; i < frames * 2; i++)
+            if (fabsf(room[i]) > stat_room) stat_room = fabsf(room[i]);
     SDL_UnlockMutex(lock);
 
     for (int i = 0; i < frames * chs; i++) {
@@ -589,9 +860,12 @@ static void mix_block(float *out, int frames, int chs)
                     looping += voices[i].looping;
                 }
             SDL_UnlockMutex(lock);
-            SDL_Log("audio: peak %.2f dBFS, %llu clipped frames in the last second, %d voices playing (%d looping)",
+            SDL_Log("audio: peak %.2f dBFS, %llu clipped frames in the last second, %d voices playing (%d looping); "
+                    "reverb in %.1f dB, out %.1f dB",
                     stat_peak > 0 ? 20.0 * log10(stat_peak) : -120.0,
-                    (unsigned long long)stat_clipped, playing, looping);
+                    (unsigned long long)stat_clipped, playing, looping,
+                    stat_send > 0 ? 20.0 * log10(stat_send) : -120.0,
+                    stat_room > 0 ? 20.0 * log10(stat_room) : -120.0);
             if (getenv("PDO_AUDIO_VOICES")) {
                 SDL_LockMutex(lock);
                 for (int i = 0; i < MAX_VOICES; i++)
@@ -601,7 +875,7 @@ static void mix_block(float *out, int frames, int chs)
                 SDL_UnlockMutex(lock);
             }
             stat_frames = 0;
-            stat_peak = 0;
+            stat_peak = stat_send = stat_room = 0;
             stat_clipped = 0;
         }
     }
@@ -676,7 +950,8 @@ static SDL_AudioStream *open_output(void)
                                   (void *)(intptr_t)out_channels);
     if (s) {
         SDL_ResumeAudioStreamDevice(s);
-        SDL_Log("audio: %s, 48 kHz %s", SDL_GetCurrentAudioDriver(), out_channels == 6 ? "5.1" : "stereo");
+        SDL_Log("audio: %s, 48 kHz %s", SDL_GetCurrentAudioDriver(),
+                out_channels == 6 ? "5.1" : out_mono ? "mono" : "stereo");
     }
     return s;
 }
@@ -685,12 +960,19 @@ void pdo_mixer_apply_output(void)
 {
     int want = pdo_settings_get()->audio_out == PDO_AUDIO_SURROUND ? 6 : 2;
 
+    SDL_LockMutex(lock);
+    out_mono = pdo_settings_get()->audio_out == PDO_AUDIO_MONO;
+    SDL_UnlockMutex(lock);
     if (want == out_channels)
         return;
     /* The old stream's callback mixes no more once out_channels moves on;
      * the pacer (no device) just mixes in the new layout. */
     SDL_LockMutex(lock);
     out_channels = want;
+    memset(lfe_state, 0, sizeof lfe_state);
+    for (int i = 0; i < MAX_VOICES; i++)
+        if (voices[i].used)
+            update_gains(&voices[i]);
     SDL_UnlockMutex(lock);
     if (!stream)
         return;
@@ -708,8 +990,21 @@ bool pdo_mixer_init(void)
     if (lock)
         return true;
     lock = SDL_CreateMutex();
+    for (int k = 0; k <= 48; k++)
+        att_nodes[k] = (uint32_t)floor(4095.0 * pow(10.0, -k / 20.0) + 0.5);
+    for (int k = 49; k < 64; k++)
+        att_nodes[k] = att_nodes[48] * (uint32_t)(63 - k) / 15;
+    for (int r = 0; r <= 256; r++)
+        for (int k = -3; k <= 4; k++) {
+            double w = 1.0;
+            for (int j = -3; j <= 4; j++)
+                if (j != k)
+                    w *= (r / 256.0 - j) / (double)(k - j);
+            lagrange[r][k + 3] = (float)(floor(w * 65536.0 + 0.5) / 65536.0);
+        }
     stats = st && *st && *st != '0';
     out_channels = pdo_settings_get()->audio_out == PDO_AUDIO_SURROUND ? 6 : 2;
+    out_mono = pdo_settings_get()->audio_out == PDO_AUDIO_MONO;
     if (path && *path) {
         dump = SDL_IOFromFile(path, "wb");
         if (dump)
@@ -760,6 +1055,8 @@ int pdo_voice_create(const pdo_voice_desc *desc)
             v->direct = v->room = 1.0f;
             v->dist = 1.0f;
             v->cached_block = -1;
+            v->rd_reset = true;
+            v->ramp_reset = v->wait_frame = true;
             update_step(v, 0);
             update_gains(v);
             id = i + 1;
@@ -789,12 +1086,12 @@ void pdo_voice_destroy(int id)
 
 void pdo_voice_set_data(int id, uint32_t addr, uint32_t bytes)
 {
-    WITH_VOICE(id, v->desc.data = addr; v->desc.bytes = bytes; v->pos = 0; v->cached_block = -1);
+    WITH_VOICE(id, v->desc.data = addr; v->desc.bytes = bytes; v->pos = 0; v->cached_block = -1; v->rd_reset = true);
 }
 
 void pdo_voice_play(int id, bool looping)
 {
-    WITH_VOICE(id, v->playing = true; v->looping = looping; v->paused = false);
+    WITH_VOICE(id, if (!v->playing) { v->rd_reset = v->ramp_reset = v->wait_frame = true; memset(v->from, 0, sizeof v->from); memset(v->to, 0, sizeof v->to); } v->playing = true; v->looping = looping; v->paused = false);
 }
 
 void pdo_voice_stop(int id)
@@ -818,7 +1115,7 @@ bool pdo_voice_playing(int id, bool *looping)
 
 void pdo_voice_set_position(int id, uint32_t byte_offset)
 {
-    WITH_VOICE(id, v->pos = bytes_to_frames(v, byte_offset));
+    WITH_VOICE(id, v->pos = bytes_to_frames(v, byte_offset); v->rd_reset = true);
 }
 
 uint32_t pdo_voice_position(int id)
@@ -830,7 +1127,7 @@ uint32_t pdo_voice_position(int id)
 
 void pdo_voice_set_loop_region(int id, uint32_t start, uint32_t length)
 {
-    WITH_VOICE(id, v->loop_start = bytes_to_frames(v, start); v->loop_len = bytes_to_frames(v, length));
+    WITH_VOICE(id, v->loop_start = bytes_to_frames(v, start); v->loop_len = bytes_to_frames(v, length); v->rd_reset = true);
 }
 
 void pdo_voice_set_3d_distance(int id, float gain)
@@ -890,9 +1187,13 @@ static void set_hrtf(voice *v, float gain, float h[2][PDO_HRTF_TAPS], const floa
         update_gains(v);
         return;
     }
-    if (!v->ears || !v->hrtf) {     /* start at the delays, not gliding from 0 */
+    if (!v->ears || !v->hrtf) {     /* start at the filters and delays, not gliding from 0 */
         v->ear_delay_now[0] = delay[0];
         v->ear_delay_now[1] = delay[1];
+        memcpy(v->delay_from, delay, sizeof v->delay_from);
+        memcpy(v->delay_to, delay, sizeof v->delay_to);
+        memcpy(v->hrtf_from, h, sizeof v->hrtf_from);
+        memcpy(v->hrtf_to, h, sizeof v->hrtf_to);
     }
     v->ears = v->hrtf = true;
     v->ear_delay[0] = delay[0];
@@ -952,12 +1253,12 @@ void pdo_mixer_set_i3dl2(const pdo_i3dl2 *env)
 
 void pdo_voice_set_volume(int id, int32_t hundredths_db)
 {
-    WITH_VOICE(id, v->volume = db100_to_gain(hundredths_db));
+    WITH_VOICE(id, v->volume = db100_to_gain(hundredths_db); v->target_dirty = true);
 }
 
 void pdo_voice_set_headroom(int id, uint32_t hundredths_db)
 {
-    WITH_VOICE(id, v->headroom = db100_to_gain(-(int32_t)hundredths_db));
+    WITH_VOICE(id, v->headroom = db100_to_gain(-(int32_t)hundredths_db); v->target_dirty = true);
 }
 
 void pdo_voice_set_frequency(int id, uint32_t hz)
@@ -971,6 +1272,16 @@ void pdo_voice_set_bins(int id, const pdo_voice_bin *bins, int count)
         count = PDO_MAX_VOICE_BINS;
     WITH_VOICE(id, memcpy(v->desc.bins, bins, sizeof(*bins) * (size_t)count);
                v->desc.bin_count = count; update_gains(v));
+}
+
+void pdo_voice_set_bin_volumes(int id, const pdo_voice_bin *bins, int count)
+{
+    WITH_VOICE(id,
+        for (int i = 0; i < count; i++)
+            for (int j = 0; j < v->desc.bin_count; j++)
+                if (v->desc.bins[j].bin == bins[i].bin)
+                    v->desc.bins[j].volume = bins[i].volume;
+        update_gains(v));
 }
 
 uint32_t pdo_voice_block_align(int id)
@@ -1000,6 +1311,9 @@ bool pdo_voice_queue(int id, uint32_t addr, uint32_t bytes, uint32_t tag)
         v->queued = true;
         if (v->q_count++ == 0) {
             v->pos = 0;
+            v->rd_reset = v->ramp_reset = v->wait_frame = true;
+            memset(v->from, 0, sizeof v->from);
+            memset(v->to, 0, sizeof v->to);
             load_head(v);
         }
         ok = true;
@@ -1017,5 +1331,5 @@ int pdo_voice_queued(int id)
 
 void pdo_voice_flush(int id)
 {
-    WITH_VOICE(id, while (v->q_count) pop_head(v, true); v->pos = 0);
+    WITH_VOICE(id, while (v->q_count) pop_head(v, true); v->pos = 0; v->rd_reset = true);
 }
