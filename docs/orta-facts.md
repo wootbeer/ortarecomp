@@ -312,6 +312,12 @@ virtual addresses in the USA `default.xbe`.
   its own flags say they changed; the values are run-time. Its one
   stream (0x228FB5) is created with flags 0, so the stream 3D calls it
   makes (0x2299AC, 0x229A01) do nothing on the Xbox either.
+  It is in use: in episode 1 the listener (the player) moves at about 94
+  units/s. Checked against an Emusyne recording (it runs the game's own
+  DirectSound) of the opening cutscene, half a second at a time: from the
+  title on for about 6 s, Emusyne's sound is up to a quarter octave
+  (+3 to +13 48ths) higher than ours without Doppler and the same as ours
+  with it (0 in most blocks); elsewhere all three agree.
 - SetMixBinVolumes (0x002C2566 -> 0x002C17AE -> 0x002C15D9) stores the
   volume of each mixbin named in a table by bin number (+0x30 + 4 bin)
   and updates the voice: it never changes which bins a buffer feeds.

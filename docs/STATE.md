@@ -114,7 +114,7 @@ offsets and the nearest game function (`sub_XXXXXXXX`), no symbols needed.
    image's chain (measured on Orta's image) and its reverb in C
    (src/audio/xreverb.c) on DirectSound's own conversion, which in Orta
    converts once (GunValkyrie's twice), and DirectSound's Doppler
-   (0x002C53D5; the log says when a run first uses it). Up to 12
+   (0x002C53D5; in use, and matches Emusyne in the opening cutscene). Up to 12
    machine-gun copies at once are the game's own. To check by ear on the
    owner's machine.
 7. The original Panzer Dragoon (Pandora's Box, `pd1.xbe`): a second
