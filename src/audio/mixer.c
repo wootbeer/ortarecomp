@@ -70,7 +70,12 @@ typedef struct voice {
     float          hrtf_from[2][PDO_HRTF_TAPS], hrtf_to[2][PDO_HRTF_TAPS];
     float          delay_from[2], delay_to[2];
     float          ramp_t;                           /* this sample's place in the glide */
-    float          hrtf_x[2][PDO_HRTF_TAPS];         /* each ear's input, newest first */
+    float          hrtf_dh[2][PDO_HRTF_TAPS];        /* to - from, per tap (the glide's slope) */
+    bool           hrtf_still;                       /* from == to: no glide this frame */
+    /* Each ear's input, newest first from hrtf_x[ear] + hrtf_xp: written
+     * twice, TAPS apart, so the window is always contiguous. */
+    float          hrtf_x[2][2 * PDO_HRTF_TAPS];
+    uint32_t       hrtf_xp;
     float          direct, room;        /* I3DL2 source levels, linear */
     float          dist;                /* 3D distance gain, linear */
     double         step;                /* frames per output frame */
@@ -82,6 +87,10 @@ typedef struct voice {
      * (target), and glided over each 32-sample frame from the last frame's
      * (from -> to). */
     float          target[2][COLUMNS], from[2][COLUMNS], to[2][COLUMNS];
+    /* The columns this frame's glide is not 0 on (from or to), in order:
+     * the others add nothing. Set by ramp_frame, the only place a column
+     * becomes non-zero. */
+    uint8_t        cols[COLUMNS], ncols;
     bool           target_dirty, ramp_reset;
     /* Started: the chip takes a voice up at its next 32-sample frame,
      * from its first sample; until then it neither sounds nor moves. */
@@ -152,6 +161,18 @@ static uint32_t hw_phase;
 
 /* At a frame's start: the routes glide from where the last frame ended to
  * the voice's levels now; a voice that starts glides up from silence. */
+/* The HRTF glide's slope for this frame, and whether there is one. */
+static void hrtf_latch(voice *v)
+{
+    v->hrtf_still = true;
+    for (int ear = 0; ear < 2; ear++)
+        for (int k = 0; k < PDO_HRTF_TAPS; k++) {
+            v->hrtf_dh[ear][k] = v->hrtf_to[ear][k] - v->hrtf_from[ear][k];
+            if (v->hrtf_dh[ear][k] != 0.0f)
+                v->hrtf_still = false;
+        }
+}
+
 static void ramp_frame(voice *v)
 {
     if (v->target_dirty) {
@@ -167,11 +188,16 @@ static void ramp_frame(voice *v)
     }
     memcpy(v->from, v->to, sizeof v->from);
     memcpy(v->to, v->target, sizeof v->to);
+    v->ncols = 0;
+    for (int b = 0; b < COLUMNS; b++)
+        if (v->from[0][b] != 0.0f || v->to[0][b] != 0.0f || v->from[1][b] != 0.0f || v->to[1][b] != 0.0f)
+            v->cols[v->ncols++] = (uint8_t)b;
     if (v->hrtf) {
         memcpy(v->hrtf_from, v->hrtf_to, sizeof v->hrtf_from);
         memcpy(v->hrtf_to, v->hrtf_h, sizeof v->hrtf_to);
         memcpy(v->delay_from, v->delay_to, sizeof v->delay_from);
         memcpy(v->delay_to, v->ear_delay, sizeof v->delay_to);
+        hrtf_latch(v);
     }
 }
 
@@ -181,8 +207,10 @@ static void ramp_gains(voice *v, uint32_t n, float rg[2][COLUMNS])
     float t = (float)(n + 1) / 32.0f;
     v->ramp_t = t;
     for (int ch = 0; ch < v->desc.channels; ch++)
-        for (int b = 0; b < COLUMNS; b++)
+        for (int j = 0; j < v->ncols; j++) {
+            int b = v->cols[j];
             rg[ch][b] = v->from[ch][b] + (v->to[ch][b] - v->from[ch][b]) * t;
+        }
 }
 static SDL_Mutex *lock;
 static SDL_AudioStream *stream;
@@ -323,12 +351,19 @@ static void ears_process(voice *v, float s, float e[2])
         x = v->ear_line[(v->ear_pos - i) & 63];
         x += (v->ear_line[(v->ear_pos - i - 1) & 63] - x) * f;
         if (v->hrtf) {
-            const float *h0 = v->hrtf_from[ear], *h1 = v->hrtf_to[ear];
-            float *in = v->hrtf_x[ear], acc = 0.0f, rt = v->ramp_t;
-            memmove(in + 1, in, sizeof(float) * (PDO_HRTF_TAPS - 1));
-            in[0] = x;
-            for (int k = 0; k < PDO_HRTF_TAPS; k++)
-                acc += (h0[k] + (h1[k] - h0[k]) * rt) * in[k];
+            const float *h0 = v->hrtf_from[ear], *dh = v->hrtf_dh[ear];
+            float *in, acc = 0.0f, rt = v->ramp_t;
+            uint32_t p = ear ? v->hrtf_xp : (v->hrtf_xp + PDO_HRTF_TAPS - 1) % PDO_HRTF_TAPS;
+            if (!ear)
+                v->hrtf_xp = p;
+            in = v->hrtf_x[ear] + p;
+            in[0] = in[PDO_HRTF_TAPS] = x;
+            if (v->hrtf_still)
+                for (int k = 0; k < PDO_HRTF_TAPS; k++)
+                    acc += h0[k] * in[k];
+            else
+                for (int k = 0; k < PDO_HRTF_TAPS; k++)
+                    acc += (h0[k] + dh[k] * rt) * in[k];
             e[ear] = acc;
             continue;
         }
@@ -342,21 +377,15 @@ static void ears_process(voice *v, float s, float e[2])
     v->ear_pos++;
 }
 
-/* What a bin takes of the two ears: left bins the left, right bins the
- * right, the centre and LFE both. */
-static float ear_mix(uint32_t bin, const float e[2])
-{
-    if (bin == PDO_BIN_FRONT_LEFT || bin == PDO_BIN_BACK_LEFT ||
-        bin == PDO_BIN_3D_FRONT_LEFT || bin == PDO_BIN_3D_BACK_LEFT)
-        return e[0];
-    if (bin == PDO_BIN_FRONT_RIGHT || bin == PDO_BIN_BACK_RIGHT ||
-        bin == PDO_BIN_3D_FRONT_RIGHT || bin == PDO_BIN_3D_BACK_RIGHT)
-        return e[1];
-    return 0.5f * (e[0] + e[1]);
-}
+/* What a bin takes of the two ears: left bins the left (0), right bins
+ * the right (1), the centre and LFE both (2: their mean). */
+static const uint8_t ear_of[COLUMNS] = {
+    [PDO_BIN_FRONT_LEFT] = 0, [PDO_BIN_FRONT_RIGHT] = 1, [PDO_BIN_FRONT_CENTER] = 2,
+    [PDO_BIN_LOW_FREQUENCY] = 2, [PDO_BIN_BACK_LEFT] = 0, [PDO_BIN_BACK_RIGHT] = 1,
+    [PDO_BIN_3D_FRONT_LEFT] = 0, [PDO_BIN_3D_FRONT_RIGHT] = 1,
+    [PDO_BIN_3D_BACK_LEFT] = 0, [PDO_BIN_3D_BACK_RIGHT] = 1, [SEND] = 2,
+};
 
-/* Which channel of the buffer a mixbin pair feeds. One pair per channel in
- * order for multichannel buffers; every pair takes the mono channel. */
 /* The 3D gain a speaker bin takes: left or right, both for the others. */
 static float side_gain(const voice *v, uint32_t bin)
 {
@@ -614,8 +643,13 @@ static float interp(voice *v, int ch, double pos)
     w0 = lagrange[frac >> 8];
     w1 = lagrange[(frac >> 8) + 1];
     t = (float)(frac & 255) / 256.0f;
-    for (int k = 0; k < 8; k++)
-        acc += (w0[k] + (w1[k] - w0[k]) * t) * ring_at(v, ch, a + k - 3);
+    if (a - 3 >= v->rlo && a + 4 < v->ra) {     /* the whole window in the ring */
+        const float *r = v->ring[ch];
+        for (int k = 0; k < 8; k++)
+            acc += (w0[k] + (w1[k] - w0[k]) * t) * r[(a + k - 3) & (RING - 1)];
+    } else
+        for (int k = 0; k < 8; k++)
+            acc += (w0[k] + (w1[k] - w0[k]) * t) * ring_at(v, ch, a + k - 3);
     return acc;
 }
 
@@ -653,6 +687,34 @@ static void pop_head(voice *v, bool flushed)
 /* A packet-queue voice: play the head packet, moving to the next one at its
  * end without a gap (the fraction of a frame carries over); the
  * interpolator reads on into the packets queued after it. */
+/* One output sample of a voice at its cursor, sample n (0..31) of the
+ * chip's frame, added into the bins: through the HRTF or the model head
+ * (each bin the ear on its side; the reverb send as is) or straight. */
+static void mix_sample(voice *v, float row[COLUMNS], uint32_t n)
+{
+    float rg[2][COLUMNS];
+
+    if (!n)
+        ramp_frame(v);
+    ramp_gains(v, n, rg);
+    for (int ch = 0; ch < v->desc.channels; ch++) {
+        float s = interp(v, ch, v->pos);
+        if (v->ears) {
+            float e[3];
+            ears_process(v, s, e);
+            e[2] = 0.5f * (e[0] + e[1]);
+            for (int j = 0; j < v->ncols; j++) {
+                int b = v->cols[j];
+                row[b] += (b == SEND ? s : e[ear_of[b]]) * rg[ch][b];
+            }
+        } else
+            for (int j = 0; j < v->ncols; j++) {
+                int b = v->cols[j];
+                row[b] += s * rg[ch][b];
+            }
+    }
+}
+
 static void mix_queue(voice *v, float bins[][COLUMNS], int frames)
 {
     for (int i = 0; i < frames; i++) {
@@ -668,28 +730,12 @@ static void mix_queue(voice *v, float bins[][COLUMNS], int frames)
             return;
         }
         uint32_t n = (hw_phase + (uint32_t)i) & 31;
-        float rg[2][COLUMNS];
         if (v->wait_frame) {
             if (n)
                 continue;
             v->wait_frame = false;
         }
-        if (!n)
-            ramp_frame(v);
-        ramp_gains(v, n, rg);
-        for (int ch = 0; ch < v->desc.channels; ch++) {
-            float s = interp(v, ch, v->pos);
-            if (v->ears) {          /* headphones: through the head; the reverb send as is */
-                float e[2];
-                ears_process(v, s, e);
-                for (int b = 0; b < SEND; b++)
-                    bins[i][b] += ear_mix((uint32_t)b, e) * rg[ch][b];
-                bins[i][SEND] += s * rg[ch][SEND];
-                continue;
-            }
-            for (int b = 0; b < COLUMNS; b++)
-                bins[i][b] += s * rg[ch][b];
-        }
+        mix_sample(v, bins[i], n);
         v->pos += v->step;
     }
 }
@@ -730,23 +776,7 @@ static void mix_voice(voice *v, float bins[][COLUMNS], int frames)
             }
         }
 
-        float rg[2][COLUMNS];
-        if (!n)
-            ramp_frame(v);
-        ramp_gains(v, n, rg);
-        for (int ch = 0; ch < v->desc.channels; ch++) {
-            float s = interp(v, ch, v->pos);
-            if (v->ears) {          /* headphones: through the head; the reverb send as is */
-                float e[2];
-                ears_process(v, s, e);
-                for (int b = 0; b < SEND; b++)
-                    bins[i][b] += ear_mix((uint32_t)b, e) * rg[ch][b];
-                bins[i][SEND] += s * rg[ch][SEND];
-                continue;
-            }
-            for (int b = 0; b < COLUMNS; b++)
-                bins[i][b] += s * rg[ch][b];
-        }
+        mix_sample(v, bins[i], n);
         v->pos += v->step;
     }
 }
@@ -1298,6 +1328,7 @@ static void set_hrtf(voice *v, float gain, float h[2][PDO_HRTF_TAPS], const floa
         memcpy(v->delay_to, delay, sizeof v->delay_to);
         memcpy(v->hrtf_from, h, sizeof v->hrtf_from);
         memcpy(v->hrtf_to, h, sizeof v->hrtf_to);
+        hrtf_latch(v);
     }
     v->ears = v->hrtf = true;
     v->ear_delay[0] = delay[0];

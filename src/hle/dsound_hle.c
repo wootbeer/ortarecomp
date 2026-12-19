@@ -1269,6 +1269,18 @@ void sub_002C3985(void)
  * Occlusion {lHFLevel, flLFRatio}. */
 static void trace_i3dl2_source(const char *what, uint32_t obj, uint32_t p)
 {
+    static bool seen;
+
+    /* We play lDirect and lRoom; on the Xbox the HF levels, obstruction and
+     * occlusion also filter the voice. Say so the first time the game sets
+     * any of them, to know whether Orta needs that filter. */
+    if (p && !seen && (MEM32(p + 4) || MEM32(p + 12) || MEM32(p + 20) || MEM32(p + 28))) {
+        seen = true;
+        SDL_Log("dsound: %s sets I3DL2 filtering we do not play: direct HF %d, room HF %d, "
+                "obstruction %d (LF %.2f), occlusion %d (LF %.2f)", what, (int32_t)MEM32(p + 4),
+                (int32_t)MEM32(p + 12), (int32_t)MEM32(p + 20), fval(MEM32(p + 24)),
+                (int32_t)MEM32(p + 28), fval(MEM32(p + 32)));
+    }
     if (p)
         TRACE("%s 0x%08x direct %d hf %d room %d hf %d rolloff %.2f obstruction %d %.2f "
               "occlusion %d %.2f", what, obj, (int32_t)MEM32(p), (int32_t)MEM32(p + 4),

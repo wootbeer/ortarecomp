@@ -24,6 +24,8 @@
   - Doppler: a 3D sound moving towards or away from the camera now
     rises or falls in pitch as the Xbox's sound library works it out
     from the speeds the game gives it. Before, the speeds were ignored.
+  - The sound mixer does the same work about a fifth faster (the same
+    output to the bit).
   - 5.1: the subwoofer channel is low-passed at 120 Hz, as the Xbox's
     Dolby Digital encoder does.
   - Sounds the game makes without setting a volume headroom get the
