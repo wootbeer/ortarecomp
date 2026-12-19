@@ -362,6 +362,7 @@ static bool load_setting(pdo_config *cfg, const char *line, const char *value)
             settings.pic_saturation = clamp_int(SDL_atoi(value), 0, 200);
         else if (strcmp(line, "audio_3d") == 0)    /* the key kept from when it was 3D only */
             settings.audio_out = strcmp(value, "headphones") == 0 ? PDO_AUDIO_HEADPHONES
+                               : strcmp(value, "mono") == 0 ? PDO_AUDIO_MONO
                                : strcmp(value, "surround") == 0 ? PDO_AUDIO_SURROUND : PDO_AUDIO_STEREO;
         else if (strcmp(line, "audio_hrtf") == 0)
             settings.hrtf = SDL_atoi(value) != 0;
@@ -451,6 +452,7 @@ static int config_text(const pdo_config *cfg, char *text, size_t cap)
                  settings.touch_size, settings.touch_opacity, settings.gpu_driver, settings.depth_reversed,
                  settings.picture_crt, settings.pic_brightness, settings.pic_contrast, settings.pic_gamma,
                  settings.pic_saturation, settings.audio_out == PDO_AUDIO_HEADPHONES ? "headphones"
+                 : settings.audio_out == PDO_AUDIO_MONO ? "mono"
                  : settings.audio_out == PDO_AUDIO_SURROUND ? "surround" : "speakers",
                  settings.hrtf, settings.save_slot,
                  settings.stereo == PDO_STEREO_SBS ? "sbs" : settings.stereo == PDO_STEREO_VR ? "vr"

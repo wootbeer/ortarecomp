@@ -106,10 +106,17 @@ offsets and the nearest game function (`sub_XXXXXXXX`), no symbols needed.
    draws in the launcher's window. Released with v0.1.13 (a preview). Next: which of the
    Android renderer work helps on PC (setups' own fragment shaders,
    background pipelines, the CPU stand-in), and later Concept of Love.
-6. Gunfire (issue 15): the mixbins' -6 dB headroom, the reverb send by
-   distance and the HRTF filters (taps / 512, chosen by ear against the
-   console) are in; up to 12 machine-gun copies at once are the game's own.
-   Not reproduced: the dsstdfx.bin effects on the 3D mixbins.
+6. Sound: the mixbins' -6 dB headroom, the reverb send by distance and
+   the HRTF filters (the chip's minifloat taps / 2048, from GunValkyrie
+   Recomp's v0.1.4 with the APU's resampler, gain curve and glides, pitch
+   steps, LFE low-pass, Mono, the guest CPU's time slice) are in, and the
+   game's DSP image as the Xbox runs it: 3D voices on the 3D bins, the
+   image's chain (measured on Orta's image) and its reverb in C
+   (src/audio/xreverb.c) on DirectSound's own conversion, which in Orta
+   converts once (GunValkyrie's twice), and DirectSound's Doppler
+   (0x002C53D5; in use, and matches Emusyne in the opening cutscene). Up to 12
+   machine-gun copies at once are the game's own. To check by ear on the
+   owner's machine.
 7. The original Panzer Dragoon (Pandora's Box, `pd1.xbe`): a second
    program, generated on its own into `gen-pd1/` (`recomp.py --program
    pd1`), linked in beside Orta, run alone with `--boot --program pd1`.

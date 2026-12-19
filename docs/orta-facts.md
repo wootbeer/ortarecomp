@@ -177,10 +177,15 @@ virtual addresses in the USA `default.xbe`.
   default routing). 3D buffers (flags 0x40010) are most of the effects;
   the game calls SetI3DL2Source on them with direct 0, room 0 (full reverb
   send), occlusion LF ratio 0.25.
-- SetI3DL2Listener: room -10000 (reverb off) through episode 1's stage;
-  the I3DL2 Bathroom preset (-1000, -1200, 0, 1.49 s, 0.54, -370, 0.007,
-  1030, 0.011, 100, 60, 5000 Hz) from the boss cutscene (event
-  st01_ev5b) through the fight. DownloadEffectsImage gets a 30,720-byte
+- SetI3DL2Listener in episode 1 (a full play, logged once per change):
+  room -10000 (reverb off) from the stage's start; the I3DL2 Bathroom
+  preset (-1000, -1200, 0, 1.49 s, 0.54, -370, 0.007, 1030, 0.011, 100,
+  60, 5000 Hz) in zone 4, the canyon with the water channel (set as
+  st01_suiro loads, about 78 s of play); room -10000 again before the
+  boss cutscene (event st01_ev5b) and through the fight. Started at
+  zone 5 from the menu, the reverb stays off. In the canyon the send
+  peaks near 0 dB and the reverb's four channels -0.6 dB; with the dry
+  sound the output clipped in 3 of 413 seconds (+2.1 dBFS at worst). DownloadEffectsImage gets a 30,720-byte
   image each stage; SetEffectData is not called.
 - Headroom. A voice's default headroom is 600 mB unless it is 3D (flag
   0x10) or has flags 0x182000 (0x002C40C0), but the game sets 0 on every
@@ -215,30 +220,32 @@ virtual addresses in the USA `default.xbe`.
   -90), azimuth folded to 0-180 and rounded to 3 degrees (6 above 30
   degrees of elevation, 12 above 60, 0 at the poles; rows 0-60); a uint16
   index of 61 x 31 at 0x002DE590 gives a pair of 32-byte entries at
-  0x002CCFD0 + index * 32 (2,222 entries). An entry is 31 taps, sign and
-  magnitude (bit 7 the sign: 20 % of the bytes are 0x80-0x9F, small
-  negatives), the newest sample first, then a byte that in the pair's
-  first entry is the interaural delay in 48 kHz samples (0-32, 30 at 90
-  degrees). The first entry is the ear away from the sound (the delay, and
-  10 kHz all but gone at 90 degrees), the second the ear facing it;
-  0x002C7551 sends the two interleaved to APU methods 0x400 on, swapped by
-  the azimuth's sign, and the delay negated for the other side. The taps'
-  scale in the APU is not known: straight ahead the filter sums to 295
-  (DC) with 10 kHz 7 dB below 1 kHz. We run them with taps / 512 (closest
-  to the console by ear; PDO_HRTF=n another scale, 0 the old pan). Against
-  that pan (equal power, -3 dB each ear straight ahead), episode 1's machine gun alone through the
-  HRTF is +3.7, +3.1, -0.9, -1.2 dB (100-500, 500-2k, 2k-6k, 6k-16k Hz)
-  at n = 256, 6 dB less at 512. The far ear's filter is a smooth low-pass
-  with more bass than the near ear's (+17 dB at 200 Hz at 90 degrees), the
-  near ear's rises to the treble; the near ear hears it up to 0.67 ms first
-  (measured: the near channel leads in 9 of 10 windows).
+  0x002CCFD0 + index * 32 (2,222 entries). An entry is 31 taps, the
+  newest sample first, then a byte that in the pair's first entry is the
+  interaural delay in 48 kHz samples (0-32, 30 at 90 degrees). The first
+  entry is the ear away from the sound (the delay, and 10 kHz all but
+  gone at 90 degrees), the second the ear facing it. 0x002C7551 sends the
+  bytes to the APU as they are: words 0x400-0x438 each hold taps 2i and
+  2i+1 of both ears (far, near, far, near from the low byte), 0x43C the
+  last taps in its low half and the delay in its top 7 bits (bit 25 on),
+  negated when the sound is on the other side (s6.9 samples). So a tap is
+  the chip's own format, as measured on retail hardware (found for
+  GunValkyrie Recomp, the same APU): a minifloat, bit 7 the sign, 3 bits
+  of exponent and 4 of mantissa, m or (16 + m) << (e - 1) in 2048ths.
+  Read that way, at 90 degrees the far ear's filter is -19.6 dB in energy
+  and the near ear's -6.7 dB; read as sign and magnitude (our first guess,
+  taps / 512) they were -10.2 and -7.1 dB, and the far ear the louder at
+  low frequencies (0.5 dB against -23.1 dB at DC). Straight ahead each
+  ear is -11.9 dB at / 2048 (-8.7 dB at the old / 512). PDO_HRTF=n
+  divides by n instead, 0 the old pan. The near ear hears a sound up to
+  0.67 ms first (measured: the near channel leads in 9 of 10 windows).
 - 5.1 (a flag in DirectSound's speaker state, +0x78 of [voice+0xD0]):
   the HRTF lookup folds an azimuth past 90 degrees onto the front
   (0x002C5553), and 0x002C520B shares the voice's power between the front
   (bins 6/7) and back (8/9) pairs: back = (1 - |el|/90)(|az|/90 - 1) + 0.5,
   held to 0..1, each share to a volume as 1000 log10 (0x002C4D46). When K
-  (distance x the listener's distance factor x an internal per-buffer
-  scale at +0x40 of the DS3DBUFFER copy, also in the Doppler code) is under
+  (distance x the listener's distance factor x the buffer's own,
+  flDistanceFactor at +0x40 of the DS3DBUFFER copy, also in Doppler) is under
   0.5, back becomes 0.5 + (back - 0.5) K / 2. Without the flag all goes
   front.
 - Enemy machine guns (24,012 and 13,212-byte ADPCM samples, mono 44.1 kHz,
@@ -256,10 +263,68 @@ virtual addresses in the USA `default.xbe`.
   CommitDeferredSettings is called from three places (returning to
   0x0021E5B6, 0x002290F4 and 0x0022A922).
 - Effects image: `dsstdfx.bin` on the disc (30,720 bytes, the XDK's
-  standard image, loaded each stage). On the Xbox the 3D mixbins pass
-  through its effects on the way to the speakers; we route them straight
-  to the speakers and run our own reverb for bin 10. The file is raw DSP
-  memory (no header at its start).
+  standard image, loaded each stage), scrambled as GunValkyrie's is
+  (`tools/dsp_image.py` finds the key routine in Orta's XBE, one match).
+  20 effects, laid out as GunValkyrie's (`tools/dsp_image.py`): 0 an
+  I3DL2 reverb (1211 code words, 554 state) on bin 10 into bins 6-9, 1
+  the crosstalk on 6-9, 2-9 the speaker mix, 10-16 effects on the FX
+  sends, 17 a meter, 18-19 the fronts into the backs. Its chain
+  (`tools/dsp_chain.py`), as GunValkyrie's: FL -> FL + 0.5 BL, FR -> FR +
+  0.5 BR; C, LFE, BL, BR as they are; 3D FL (6) -> 0.5 FL, 0.5 C, 0.5 LFE,
+  0.25 BL, 3D FR (7) likewise; 3D BL (8) -> 0.5 BL, 0.5 LFE, 3D BR (9)
+  likewise; bin 10 nothing directly (effect 0 takes it); the crosstalk a
+  -74 dB tail. src/audio/mixer.c chain() runs that matrix and
+  src/audio/xreverb.c effect 0 (GunValkyrie Recomp's C port), once the
+  game downloads the image; until then (and in pd1, which has no image)
+  the 3D bins go to their corner speakers and our own reverb runs.
+  In stereo that puts a 3D voice ahead at 0.69 of its level on each side
+  (0.5 front, 0.35 centre, 0.18 back folded in) where the bins straight to
+  the speakers gave 0.5.
+- The I3DL2 commit (0x002C6078) reads effect 0's state words 0-69 from
+  the DSP (0x002C5BE5), converts them (0x002CB022 with helpers
+  0x002CA8CD-0x002CAF4B, x87), sets the flags word's bit 2 and writes
+  words 70-135 back (0x002C5B3C). 0x002CB022 first turns the 14 delay
+  lines' sizes from bytes into samples (0x002CAB36); the commit would do
+  that once more before it only if the word at 0x002DF7E4 were non-zero,
+  and nothing writes it (0 in the XBE, one reader). So Orta's reverb
+  decays as asked: run on Orta's own DSP code and conversion
+  (`tools/dsp_reverb_ir.py`, the Bathroom preset, decay 1.49 s), T20
+  1.39-1.49 s, -11 to -12 dB under the send, onset 7 ms. GunValkyrie's
+  4134 commit always converts twice: its reverb lasts 4x as long as asked.
+  Our C effect 0 on the same words matches that DSP run to -42 dB, a
+  32-sample frame later.
+- Pitch (0x002C37B6 -> 0x002C28B3): XAudioCalculatePitch (0x002C1302,
+  0x002C6926) is round(4096 log2(hz * (1 / 48000.0f))) with the x87's
+  rounding, 0 at 48 kHz; 0x002C705C adds a 3D voice's Doppler pitch and
+  holds the sum to -32767..8191, as GunValkyrie's 4134 does; flags
+  0x182000 give 0. The mixer steps by 2^(pitch / 4096) on a 16.16 cursor.
+- Doppler (0x002C53D5, the last step of the 3D update 0x002C573C):
+  v = (unit vector listener -> source) . (source velocity - listener
+  velocity; the source's alone when head-relative), times the listener's
+  flDistanceFactor (+0x34), the buffer's (+0x40), the buffer's
+  flDopplerFactor (+0x48) and the listener's (+0x3C); 0 gives 0, v >= 342
+  gives -32767, v <= -342 gives +4096, else 0x002C6926 of (float)(1 -
+  v / 342). Stored at +0x40 of the voice's 3D state, added by 0x002C705C
+  unless the mode is disabled. Defaults are 1 (listener 0x2DF4A8, buffer
+  0x2DF510). Orta's sound layer forwards velocities and both factors to
+  the listener (0x22AC9E, 0x22ACFA, 0x22ABD7) and to its buffers
+  (0x22394C, 0x223A7D, 0x223AD1; 0x2268B2, 0x2269F1, 0x226A49) when
+  its own flags say they changed; the values are run-time. Its one
+  stream (0x228FB5) is created with flags 0, so the stream 3D calls it
+  makes (0x2299AC, 0x229A01) do nothing on the Xbox either.
+- Not used in episode 1 (a play to the boss, 385 s, logged): envelopes,
+  LFOs and voice filters (SetEG, SetLFO, SetFilter, buffers and streams),
+  and SetI3DL2Source's HF levels, obstruction and occlusion (all 0; only
+  lDirect and lRoom, which we play). Later episodes are not checked.
+  It is in use: in episode 1 the listener (the player) moves at about 94
+  units/s. Checked against an Emusyne recording (it runs the game's own
+  DirectSound) of the opening cutscene, half a second at a time: from the
+  title on for about 6 s, Emusyne's sound is up to a quarter octave
+  (+3 to +13 48ths) higher than ours without Doppler and the same as ours
+  with it (0 in most blocks); elsewhere all three agree.
+- SetMixBinVolumes (0x002C2566 -> 0x002C17AE -> 0x002C15D9) stores the
+  volume of each mixbin named in a table by bin number (+0x30 + 4 bin)
+  and updates the voice: it never changes which bins a buffer feeds.
 - Voices: DSOUND allocates hardware voices at Play for DSBCAPS_LOCDEFER
   (0x40000) buffers (0x002C8CBB, allocator 0x002C5DBB) from two pools, 64
   3D voices (slots 0-63) and 192 2D voices (slots 64-255), set at

@@ -32,6 +32,7 @@
 
 #include "audio/aix.h"
 #include "audio/mixer.h"
+#include "audio/xreverb.h"
 #include "config.h"
 #include "guest/guest.h"
 #include "xbox_memory_layout.h"
@@ -70,12 +71,14 @@ static uint32_t the_dsound;
 
 static struct {
     float pos[3], front[3], top[3], rolloff;
-} listener = { {0, 0, 0}, {0, 0, 1}, {0, 1, 0}, 1.0f };
+    float vel[3], distance_factor, doppler;   /* Doppler only */
+} listener = { {0, 0, 0}, {0, 0, 1}, {0, 1, 0}, 1.0f, {0, 0, 0}, 1.0f, 1.0f };
 
 static struct {
     bool  used;
     float pos[3], min_dist, max_dist;
     float rolloff;   /* its own rolloff factor, times the listener's; 1 by default */
+    float vel[3], distance_factor, doppler;   /* Doppler only; factors 1 by default */
     uint32_t mode;
 } src3d[MAX_3D];
 
@@ -212,6 +215,16 @@ void sub_002C4833(void)
             vd.bins[vd.bin_count].volume = (int32_t)MEM32(pairs + i * 8 + 4);
             vd.bin_count++;
         }
+    } else if (vd.positional) {
+        /* DirectSound's default for a 3D buffer (table 0x002DF55C): the 3D
+         * bins (front left, back left, front right, back right) and the
+         * reverb send. pd1's library is not checked; the mixer takes the
+         * 3D bins to the corner speakers while no DSP image is loaded. */
+        static const uint32_t d3[5] = { PDO_BIN_3D_FRONT_LEFT, PDO_BIN_3D_BACK_LEFT, PDO_BIN_3D_FRONT_RIGHT,
+                                        PDO_BIN_3D_BACK_RIGHT, PDO_BIN_I3DL2 };
+        for (int i = 0; i < 5; i++)
+            vd.bins[i].bin = d3[i];
+        vd.bin_count = 5;
     } else {
         /* The default routing: a mono buffer to both front speakers, a stereo
          * one left to left and right to right. */
@@ -232,11 +245,17 @@ void sub_002C4833(void)
     obj = guest_alloc(OBJ_SIZE);
     if (!id || !obj)
         RETURN(16, DSERR_OUTOFMEMORY);
+    /* DirectSound's default headroom (0x002C40C0, for buffers and streams
+     * alike): 0 for a 3D voice (0x10) or flags 0x182000, else 600 mB. The
+     * game sets 0 on its buffers itself (docs/orta-facts.md). */
+    if (!(flags & 0x182000) && !(flags & 0x10))
+        pdo_voice_set_headroom(id, 600);
     MEM32(obj + OBJ_TAG) = TAG_BUFFER;
     if (id < MAX_3D) {
         memset(&src3d[id], 0, sizeof src3d[id]);
         src3d[id].used = vd.positional;
-        src3d[id].rolloff = 1.0f;   /* DirectSound's default 3D parameters (0x2DF510) */
+        /* DirectSound's default 3D parameters (0x2DF510) */
+        src3d[id].rolloff = src3d[id].distance_factor = src3d[id].doppler = 1.0f;
     }
     MEM32(obj + OBJ_VOICE) = (uint32_t)id;
     MEM32(obj + OBJ_REFS) = 1;
@@ -279,13 +298,60 @@ void sub_002C379E(void) { RETURN(4, DS_OK); }
 #define FX_STATE_BYTES 4096
 static uint32_t fx_desc;
 
+/* Effect 0's state words, as the DSP's first frame leaves them (the
+ * part DirectSound's conversion reads: words 0-0x45), or none. */
+static uint32_t fx0_state[PDO_XREVERB_STATE_WORDS];
+static bool fx0_loaded;
+
+/* The reverb's state from the image: plain words in the file (only the
+ * code is scrambled). Layout: 0x804 the code's size in words, 0x80C the
+ * states', code from 0x818 and the states after it, then the effect table
+ * (a count, a word, 32 bytes an effect: code offset and size, state offset
+ * and size, in bytes). */
+static void load_reverb(uint32_t image, uint32_t bytes)
+{
+    uint32_t code_w, state_w, tab, off, size;
+
+    if (!image || bytes < 0x818)
+        return;
+    code_w = MEM32(image + 0x804);
+    state_w = MEM32(image + 0x80C);
+    if (code_w > bytes / 4 || state_w > bytes / 4)
+        return;
+    tab = 0x818 + (code_w + state_w) * 4;
+    if (tab + 8 + 32 > bytes || MEM32(image + tab) == 0)
+        return;
+    off = MEM32(image + tab + 8 + 8);
+    size = MEM32(image + tab + 8 + 12);
+    if (size != sizeof fx0_state || off > bytes || size > bytes - off)
+        return;
+    for (int i = 0; i < PDO_XREVERB_STATE_WORDS; i++)
+        fx0_state[i] = MEM32(image + off + 4 * (uint32_t)i);
+    if (!pdo_xreverb_image_ok(fx0_state, PDO_XREVERB_STATE_WORDS)) {
+        SDL_Log("dsound: the DSP image's effect 0 is not the reverb this build knows: our own reverb instead");
+        return;
+    }
+    pdo_mixer_reverb_image(fx0_state);
+    /* What the effect's first frame writes before DirectSound reads it
+     * back: its 31 buffer addresses (0x10 apart) and its 14 delay lines'
+     * scratch bases, each after the last. */
+    for (int i = 1; i < 31; i++)
+        fx0_state[0x0b + i] = fx0_state[0x0b] + 0x10 * (uint32_t)i;
+    fx0_state[0x2a] = fx0_state[0];
+    for (int i = 1; i < 14; i++)
+        fx0_state[0x2a + 2 * i] = fx0_state[0x28 + 2 * i] + fx0_state[0x29 + 2 * i] + 1;
+    fx0_loaded = true;
+    SDL_Log("dsound: the Xbox reverb loaded from the game's DSP image");
+}
+
 /* IDirectSound_DownloadEffectsImage(pDS, pvImage, dwSize, pImageLoc, ppDesc) */
 void sub_002C2446(void)
 {
     uint32_t pp = ARG(4);
 
-    note_once("DSP effects image (reverb)");
     TRACE("DownloadEffectsImage %u bytes at 0x%08x, image loc 0x%08x", ARG(2), ARG(1), ARG(3));
+    if (!fx0_loaded)
+        load_reverb(ARG(1), ARG(2));
     if (!fx_desc) {
         fx_desc = guest_alloc(8 + FX_COUNT * 32);
         if (!fx_desc)
@@ -342,8 +408,8 @@ void sub_002C2494(void)
  * then the APU's per-voice HRTF filter from the game's own tables (below;
  * stereo 3D buffers are panned), on 5.1 shared between the front and back
  * speaker pairs as DirectSound does. With 3D sound off: an equal-power pan,
- * on Headphones a model head, on 5.1 a pan around the four corners. No cones or Doppler (Orta sets cones of
- * 360 degrees and no velocity). Deferred settings apply at once. Positions
+ * on Headphones a model head, on 5.1 a pan around the four corners. No cones
+ * (Orta sets cones of 360 degrees). Doppler as DirectSound has it (below). Deferred settings apply at once. Positions
  * are in the world, the listener moving with the player; enemy gunfire is
  * played at the shooter, within the minimum distance of the player, so at
  * full volume. */
@@ -365,24 +431,32 @@ static float fval(uint32_t v)
 
 /* Sound > 3D sound On (the default): mono 3D voices go through the Xbox's
  * own HRTF filters, as the APU placed them; Off pans them (equal power, on
- * Headphones the model head, on 5.1 around the corners). The
- * APU's scale for the taps is not known: / 512 sounded closest to the
- * console by ear (256 is 6 dB louder); PDO_HRTF=n divides by n instead,
- * PDO_HRTF=0 is the same as Off. DirectSound's lookup
- * (0x002C5497): elevation rounded to 6 degrees, azimuth folded to 0-180 and
- * rounded to 3 degrees (6 above 30 degrees of elevation, 12 above 60, 0 at
- * the poles), a uint16 index of 61 x 31 at 0x002DE590 to a pair of 32-byte
- * entries at 0x002CCFD0 + index * 32. An entry is 31 sign-magnitude taps
+ * Headphones the model head, on 5.1 around the corners). DirectSound's
+ * lookup (0x002C5497): elevation rounded to 6 degrees, azimuth folded to
+ * 0-180 and rounded to 3 degrees (6 above 30 degrees of elevation, 12
+ * above 60, 0 at the poles), a uint16 index of 61 x 31 at 0x002DE590 to a
+ * pair of 32-byte entries at 0x002CCFD0 + index * 32. An entry is 31 taps
  * (the newest sample first) and, in the pair's first entry, the delay in
  * 48 kHz samples. The first entry is the ear away from the sound (the
- * delay, the head's shadow), the second the ear facing it (0x002C7551
- * sends the pair to the APU by the azimuth's sign). */
+ * delay, the head's shadow), the second the ear facing it. 0x002C7551
+ * sends the pair to the APU as it is: two taps of each ear a word
+ * (methods 0x400-0x438), the last taps and the delay, signed by the side
+ * the sound is on, as a whole number of samples in the top 7 bits of
+ * 0x43C. So the taps are the chip's own format: a minifloat, sign, 3 bits
+ * of exponent and 4 of mantissa, m or (16 + m) << (e - 1) in 2048ths
+ * (0x7F = 31/32), as measured on retail hardware (Ryzee119's
+ * xbox-apu-hrtf and the probes behind hakuX-lr; facts only; found for
+ * GunValkyrie Recomp). Read as sign-magnitude / 512 before, the far ear
+ * was the louder one at low frequencies. The level is the format's own,
+ * / 2048, with nothing added: the DSP image's chain takes the 3D bins to
+ * the speakers (mixer.c chain(), measured on Orta's image). PDO_HRTF=n
+ * divides by n instead, PDO_HRTF=0 is the same as Off. */
 static float hrtf_scale(void)
 {
     static float scale = -1.0f;
     if (scale < 0.0f) {
         const char *e = getenv("PDO_HRTF");
-        scale = e ? (float)(atoi(e) > 0 ? atoi(e) : 0) : 512.0f;
+        scale = e ? (float)(atoi(e) > 0 ? atoi(e) : 0) : 2048.0f;
         if (e)
             SDL_Log("dsound: PDO_HRTF: %s %g", scale > 0.0f ? "HRTF taps /" : "off,", scale);
     }
@@ -420,7 +494,9 @@ static void hrtf_filters(float az, float el, float scale, bool surround, float h
         uint32_t ent = pair + 32u * (uint32_t)k;
         for (int i = 0; i < PDO_HRTF_TAPS; i++) {
             uint8_t b = MEM8(ent + (uint32_t)i);
-            h[ear][i] = (float)(b & 0x80 ? -(int)(b & 0x7F) : (int)b) / scale;
+            int x = (b >> 4) & 7, m = b & 15;
+            float v = (float)(x ? (16 + m) << (x - 1) : m) / scale;
+            h[ear][i] = b & 0x80 ? -v : v;
         }
         delay[ear] = k == 0 ? (float)(MEM8(pair + 31u) & 0x7F) : 0.0f;
     }
@@ -443,6 +519,39 @@ static float back_share(float az, float el, float d)
     return v;
 }
 
+/* DirectSound's Doppler shift (0x002C53D5, recomputed with the rest of the
+ * 3D state): the source's velocity less the listener's (the source's alone
+ * when head-relative), along the unit vector from the listener to the
+ * source, times the listener's and the buffer's distance factors and
+ * Doppler factors, in units per second against a speed of sound of 342:
+ * 0 at rest, -32767 (silence, the chip's lowest pitch) at 342 or more going
+ * away, an octave up at 342 or more coming closer, else 4096 log2(1 - v /
+ * 342) rounded (0x002C6926, of the float). 0x002C705C adds it to the
+ * voice's pitch unless its 3D mode is disabled. */
+static int32_t doppler_pitch(int id, const float rel[3], float d)
+{
+    const bool hr = src3d[id].mode == DS3DMODE_HEADRELATIVE;
+    double v = 0.0;
+    float f;
+
+    if (src3d[id].mode == DS3DMODE_DISABLE)
+        return 0;
+    if (d > 0.0f && d < 3.4e38f) {   /* 0x002C68B5 leaves a zero vector as it is */
+        double inv = 1.0 / d;
+        for (int k = 0; k < 3; k++)
+            v += (double)(float)(inv * rel[k]) * ((double)src3d[id].vel[k] - (hr ? 0.0 : (double)listener.vel[k]));
+    }
+    v = (double)listener.distance_factor * src3d[id].distance_factor * v * src3d[id].doppler * listener.doppler;
+    if (v == 0.0)
+        return 0;
+    if (v >= 342.0)
+        return -32767;
+    if (v <= -342.0)
+        return 4096;
+    f = (float)(1.0 - v / 342.0);
+    return (int32_t)nearbyint(4096.0 * log2((double)f));
+}
+
 static void apply_3d(int id)
 {
     float rel[3], right[3], d, g, x = 0.0f, l, r;
@@ -451,6 +560,7 @@ static void apply_3d(int id)
     if (id <= 0 || id >= MAX_3D || !src3d[id].used)
         return;
     if (src3d[id].mode == DS3DMODE_DISABLE) {
+        pdo_voice_set_doppler(id, 0);
         pdo_voice_set_3d_distance(id, 1.0f);
         pdo_voice_set_3d(id, 1.0f, 1.0f);
         return;
@@ -465,6 +575,17 @@ static void apply_3d(int id)
         g = mn / (mn + listener.rolloff * src3d[id].rolloff * (dc - mn));
     }
     pdo_voice_set_3d_distance(id, g);
+    {
+        int32_t dp = doppler_pitch(id, rel, d);
+        static bool seen;
+        if (dp && !seen) {
+            seen = true;
+            SDL_Log("dsound: Doppler in use (voice %d: velocity %g %g %g, listener %g %g %g, pitch %d)",
+                    id, src3d[id].vel[0], src3d[id].vel[1], src3d[id].vel[2], listener.vel[0],
+                    listener.vel[1], listener.vel[2], (int)dp);
+        }
+        pdo_voice_set_doppler(id, dp);
+    }
     /* Right = top x front (D3D is left-handed); head-relative uses the
      * listener's own axes, which are the identity there. */
     if (src3d[id].mode == DS3DMODE_HEADRELATIVE) {
@@ -504,7 +625,8 @@ static void apply_3d(int id)
     }
     /* Headphones (a model head) and 5.1 (around four speakers), the output
      * setting: both need ahead or behind too. */
-    if (pdo_settings_get()->audio_out != PDO_AUDIO_STEREO) {
+    if (pdo_settings_get()->audio_out == PDO_AUDIO_HEADPHONES ||
+        pdo_settings_get()->audio_out == PDO_AUDIO_SURROUND) {
         float fz = 0.0f;
         const float fr[3] = { 0.0f, 0.0f, 1.0f };
         const float *ff = src3d[id].mode == DS3DMODE_HEADRELATIVE ? fr : f;
@@ -542,15 +664,31 @@ void sub_002C43BD(void)
             listener.front[k] = fget(l + 28 + 4 * k);
             listener.top[k] = fget(l + 40 + 4 * k);
         }
+        for (int k = 0; k < 3; k++)
+            listener.vel[k] = fget(l + 16 + 4 * k);
+        listener.distance_factor = fget(l + 52);
         listener.rolloff = fget(l + 56);
+        listener.doppler = fget(l + 60);
         TRACE("listener pos %g %g %g front %g %g %g rolloff %g", listener.pos[0], listener.pos[1],
               listener.pos[2], listener.front[0], listener.front[1], listener.front[2], listener.rolloff);
         apply_3d_all();
     }
     RETURN(12, DS_OK);
 }
-void sub_002C43DD(void) { RETURN(12, DS_OK); }  /* SetDistanceFactor(pDS, f, apply): Doppler only */
-void sub_002C4401(void) { RETURN(12, DS_OK); }  /* SetDopplerFactor */
+/* IDirectSound_SetDistanceFactor(pDS, f, apply): Doppler only */
+void sub_002C43DD(void)
+{
+    listener.distance_factor = fval(ARG(1));
+    apply_3d_all();
+    RETURN(12, DS_OK);
+}
+/* IDirectSound_SetDopplerFactor(pDS, f, apply) */
+void sub_002C4401(void)
+{
+    listener.doppler = fval(ARG(1));
+    apply_3d_all();
+    RETURN(12, DS_OK);
+}
 
 /* IDirectSound_SetOrientation(pDS, xFront, yFront, zFront, xTop, yTop, zTop, apply) */
 void sub_002C4425(void)
@@ -580,7 +718,57 @@ void sub_002C44A4(void)
     apply_3d_all();
     RETURN(12, DS_OK);
 }
-void sub_002C44C8(void) { RETURN(20, DS_OK); }  /* SetVelocity */
+/* IDirectSound_SetVelocity(pDS, x, y, z, apply) */
+void sub_002C44C8(void)
+{
+    for (int k = 0; k < 3; k++)
+        listener.vel[k] = fval(ARG(1 + k));
+    apply_3d_all();
+    RETURN(20, DS_OK);
+}
+/* A guest __thiscall function with no arguments. */
+static bool call_guest_this(uint32_t fn_va, uint32_t self)
+{
+    recomp_func_t fn = recomp_lookup_manual(fn_va);
+
+    if (!fn)
+        fn = recomp_lookup(fn_va);
+    if (!fn)
+        return false;
+    g_ecx = self;
+    g_esp -= 4;
+    MEM32(g_esp) = 0;   /* return address; the callee pops it */
+    fn();
+    return true;
+}
+
+/* The reverb's words for a listener, by DirectSound's own conversion run
+ * as the library runs it on a commit (0x002C6078): on an object holding a
+ * pointer to the listener's fields and the effect's state, the whole
+ * conversion (0x002CB022), which converts the delay lines' sizes from
+ * bytes to samples itself first (0x002CAB36). Orta's commit would convert
+ * them once more before it only if a flag at 0x002DF7E4 were set, and
+ * nothing sets it (GunValkyrie's 4134 always does, and its reverb lasts
+ * 4x as long as asked; Orta's does not). Its words 0x46 on go to the DSP.
+ * Orta only: pd1 loads no image. */
+static bool convert_i3dl2(uint32_t params, uint32_t *conv)
+{
+    static uint32_t obj;
+
+    if (!fx0_loaded)
+        return false;
+    if (!obj && !(obj = guest_alloc(4 + sizeof fx0_state)))
+        return false;
+    MEM32(obj) = params;
+    for (int i = 0; i < PDO_XREVERB_STATE_WORDS; i++)
+        MEM32(obj + 4 + 4 * (uint32_t)i) = fx0_state[i];
+    if (!PROG_VA(0x002CB022u, 0u) || !call_guest_this(PROG_VA(0x002CB022u, 0u), obj))
+        return false;
+    for (int i = 0; i < PDO_XREVERB_CONV_WORDS; i++)
+        conv[i] = MEM32(obj + 4 + 4 * (uint32_t)(PDO_XREVERB_CONV_FIRST + i)) & 0xffffff;
+    return true;
+}
+
 /* IDirectSound_SetI3DL2Listener(pDS, pds3dl, dwApply). DSI3DL2LISTENER:
  * lRoom, lRoomHF, flRoomRolloffFactor, flDecayTime, flDecayHFRatio,
  * lReflections, flReflectionsDelay, lReverb, flReverbDelay, flDiffusion,
@@ -598,7 +786,30 @@ void sub_002C44FD(void)
             .reverb_delay = fval(MEM32(p + 32)), .diffusion = fval(MEM32(p + 36)),
             .density = fval(MEM32(p + 40)), .hf_reference = fval(MEM32(p + 44)),
         };
-        pdo_mixer_set_i3dl2(&env);
+        uint32_t conv[PDO_XREVERB_CONV_WORDS];
+        bool ok = convert_i3dl2(p, conv);
+        static uint8_t last[48];
+        uint8_t now[48];
+
+        pdo_mixer_set_i3dl2(&env, ok ? conv : NULL);
+        /* Each new environment, once: what the game asked for and the
+         * reverb's six output gains DirectSound's conversion gave
+         * (words 0x63-0x68). */
+        for (uint32_t i = 0; i < 48; i++)
+            now[i] = MEM8(p + i);
+        if (memcmp(now, last, sizeof now)) {
+            memcpy(last, now, sizeof last);
+            if (ok)
+                SDL_Log("dsound: I3DL2 listener room %d, reflections %d, reverb %d, decay %.2f s: "
+                        "gains %.3f %.3f %.3f %.3f, late %.3f, %.3f", env.room, env.reflections, env.reverb,
+                        env.decay_time, (int32_t)(conv[0x1d] << 8) / 2147483648.0,
+                        (int32_t)(conv[0x1e] << 8) / 2147483648.0, (int32_t)(conv[0x1f] << 8) / 2147483648.0,
+                        (int32_t)(conv[0x20] << 8) / 2147483648.0, (int32_t)(conv[0x21] << 8) / 2147483648.0,
+                        (int32_t)(conv[0x22] << 8) / 2147483648.0);
+            else
+                SDL_Log("dsound: I3DL2 listener room %d, reverb %d, decay %.2f s: %s", env.room, env.reverb,
+                        env.decay_time, fx0_loaded ? "DirectSound's conversion did not run" : "no DSP image yet");
+        }
     }
     if (p)
         TRACE("SetI3DL2Listener room %d hf %d rolloff %.2f decay %.2f s hf ratio %.2f "
@@ -956,7 +1167,11 @@ void sub_002C37D2(void)
             src3d[id].pos[k] = fget(p + 4 + 4 * k);
         src3d[id].min_dist = fget(p + 52);
         src3d[id].max_dist = fget(p + 56);
+        for (int k = 0; k < 3; k++)
+            src3d[id].vel[k] = fget(p + 16 + 4 * k);
         src3d[id].mode = MEM32(p + 60);
+        src3d[id].distance_factor = fget(p + 64);
+        src3d[id].doppler = fget(p + 72);
         float ro = fget(p + 68);
         if (ro >= 0.0f)
             src3d[id].rolloff = ro;
@@ -1008,9 +1223,31 @@ void sub_002C38D3(void)
     }
     RETURN(20, DS_OK);
 }
-void sub_002C3908(void) { RETURN(20, DS_OK); }  /* SetVelocity */
-void sub_002C393D(void) { RETURN(12, DS_OK); }  /* SetDistanceFactor */
-void sub_002C3961(void) { RETURN(12, DS_OK); }  /* SetDopplerFactor */
+/* IDirectSoundBuffer_SetVelocity(pBuf, x, y, z, apply) */
+void sub_002C3908(void)
+{
+    int id = src_of(ARG(0));
+    if (id) {
+        for (int k = 0; k < 3; k++)
+            src3d[id].vel[k] = fval(ARG(1 + k));
+        apply_3d(id);
+    }
+    RETURN(20, DS_OK);
+}
+/* IDirectSoundBuffer_SetDistanceFactor(pBuf, f, apply): Doppler only */
+void sub_002C393D(void)
+{
+    int id = src_of(ARG(0));
+    if (id) { src3d[id].distance_factor = fval(ARG(1)); apply_3d(id); }
+    RETURN(12, DS_OK);
+}
+/* IDirectSoundBuffer_SetDopplerFactor(pBuf, f, apply) */
+void sub_002C3961(void)
+{
+    int id = src_of(ARG(0));
+    if (id) { src3d[id].doppler = fval(ARG(1)); apply_3d(id); }
+    RETURN(12, DS_OK);
+}
 /* IDirectSoundBuffer_SetRolloffFactor(pBuf, f, apply): the buffer's own
  * factor, which DirectSound multiplies by the listener's (0x002C2C70 stores
  * it at +0x44 of the buffer's 3D state; 0x002C509E). */
@@ -1032,6 +1269,18 @@ void sub_002C3985(void)
  * Occlusion {lHFLevel, flLFRatio}. */
 static void trace_i3dl2_source(const char *what, uint32_t obj, uint32_t p)
 {
+    static bool seen;
+
+    /* We play lDirect and lRoom; on the Xbox the HF levels, obstruction and
+     * occlusion also filter the voice. Say so the first time the game sets
+     * any of them, to know whether Orta needs that filter. */
+    if (p && !seen && (MEM32(p + 4) || MEM32(p + 12) || MEM32(p + 20) || MEM32(p + 28))) {
+        seen = true;
+        SDL_Log("dsound: %s sets I3DL2 filtering we do not play: direct HF %d, room HF %d, "
+                "obstruction %d (LF %.2f), occlusion %d (LF %.2f)", what, (int32_t)MEM32(p + 4),
+                (int32_t)MEM32(p + 12), (int32_t)MEM32(p + 20), fval(MEM32(p + 24)),
+                (int32_t)MEM32(p + 28), fval(MEM32(p + 32)));
+    }
     if (p)
         TRACE("%s 0x%08x direct %d hf %d room %d hf %d rolloff %.2f obstruction %d %.2f "
               "occlusion %d %.2f", what, obj, (int32_t)MEM32(p), (int32_t)MEM32(p + 4),
@@ -1076,8 +1325,8 @@ void sub_002C242A(void)
 }
 
 /* IDirectSoundBuffer_SetMixBinVolumes(pBuf, pMixBins): new volumes for the
- * listed bins. Our voices hold only the bins they route to, so this sets
- * the same list (the game passes the whole set). */
+ * listed bins. DirectSound keeps a volume per mixbin number (0x002C15D9);
+ * it does not change which bins the buffer feeds. */
 void sub_002C2566(void)
 {
     int id = voice_of(ARG(0));
@@ -1091,7 +1340,7 @@ void sub_002C2566(void)
             bins[n].bin = MEM32(pairs + i * 8);
             bins[n].volume = (int32_t)MEM32(pairs + i * 8 + 4);
         }
-        pdo_voice_set_bins(id, bins, n);
+        pdo_voice_set_bin_volumes(id, bins, n);
         if (n && test_ac3())
             movie51_route(ARG(0), bins[0].bin);
     }
@@ -1241,6 +1490,8 @@ void sub_002C4A34(void)
     obj = guest_alloc(STR_SIZE);
     if (!s->voice || !obj)
         RETURN(8, DSERR_OUTOFMEMORY);
+    if (!(MEM32(desc) & 0x182000) && !(MEM32(desc) & 0x10))  /* the default headroom, above */
+        pdo_voice_set_headroom(s->voice, 600);
     s->obj = obj;
     s->max_packets = MEM32(desc + 4) ? MEM32(desc + 4) : 1;
     if (s->max_packets > STREAM_PACKETS)

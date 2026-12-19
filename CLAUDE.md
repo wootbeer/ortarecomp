@@ -91,6 +91,12 @@ own code.
 - `tools/recomp.py`: XBE/ISO -> `gen/` (xboxrecomp pipeline); `--program pd1`
   -> `gen-pd1/`
 - `tools/program_map.py`: Orta's `src/hle/` hooks onto pd1, checked
+- `tools/dsp_image.py`, `dsp56k_dis.py`, `dsp56k_sim.py`, `dsp_chain.py`,
+  `dsp_reverb_ir.py`, `lfe_filter.py`: from GunValkyrie Recomp, offline
+  only: read and run the DSP effects image (dsstdfx.bin, never committed;
+  `dsp_reverb_ir.py` needs `pip install unicorn`) and design the LFE
+  low-pass (docs/orta-facts.md, Sound). `src/audio/xreverb.c` is the
+  image's reverb in C, `src/audio/reverb.c` ours for pd1
 - `src/`: launcher, game-file picker, XISO reader, XBE identification
 - `src/hle/`: Direct3D, DirectSound, CRI and input in place of the Xbox's,
   shared by both programs

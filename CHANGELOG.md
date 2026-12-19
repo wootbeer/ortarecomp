@@ -1,5 +1,46 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Sound, from GunValkyrie Recomp's sound work, checked against Orta's
+  own sound library:
+  - Sounds played at another rate than the output's are now resampled
+    the way the Xbox's sound chip does it, and change pitch in the
+    chip's steps: cleaner high notes, no dull or gritty edges.
+  - Volume changes glide over a fraction of a millisecond as on the
+    Xbox, so they no longer click, and quiet sounds fade out on the
+    chip's own curve.
+  - A sound starts on the chip's next 32-sample beat, as on the Xbox.
+  - 3D sounds through the 3D filter: the filters are now read in the sound
+    chip's own number format. The ear away from a sound is now the
+    quieter one; before, its bass was louder than the near ear's.
+  - 3D sounds and the reverb now reach the speakers through the Xbox's
+    own effects program from the game disc, as on the console: 3D sounds
+    spread a little into the centre and back speakers, and the echo in
+    rooms (the canyon in episode 1) is the Xbox's own reverb, set up by
+    the game's own code, instead of ours.
+  - Doppler: a 3D sound moving towards or away from the camera now
+    rises or falls in pitch as the Xbox's sound library works it out
+    from the speeds the game gives it. Before, the speeds were ignored.
+  - The sound mixer does the same work about a fifth faster (the same
+    output to the bit).
+  - 5.1: the subwoofer channel is low-passed at 120 Hz, as the Xbox's
+    Dolby Digital encoder does.
+  - Sounds the game makes without setting a volume headroom get the
+    Xbox's default (6 dB down). The game sets its own on all its sounds,
+    so nothing should change.
+  - When the game changes a sound's speaker volumes, only the volumes
+    change, as on the Xbox; before, the speakers it played from were
+    replaced by the ones named.
+- A thread that keeps the game busy (loading, for example) now lets
+  waiting threads run every 20 ms, as the Xbox's scheduler does.
+
+### Added
+
+- Sound > Output: Mono (both speakers play the same sound).
+
 ## v0.1.20 (beta)
 
 ### Fixed
