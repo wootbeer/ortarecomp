@@ -258,16 +258,36 @@ virtual addresses in the USA `default.xbe`.
   CommitDeferredSettings is called from three places (returning to
   0x0021E5B6, 0x002290F4 and 0x0022A922).
 - Effects image: `dsstdfx.bin` on the disc (30,720 bytes, the XDK's
-  standard image, loaded each stage). On the Xbox the 3D mixbins pass
-  through its effects on the way to the speakers; we route them straight
-  to the speakers and run our own reverb for bin 10. The file is raw DSP
-  memory (no header at its start). Its code is scrambled as GunValkyrie's
-  is: `tools/dsp_image.py` finds the key routine in Orta's XBE (one
-  match) and can read it. Not measured yet, for want of the file here:
-  what the image's chain does with bins 6-9 (`tools/dsp_chain.py
-  default.xbe dsstdfx.bin`: halved, doubled, copied to the back pair?)
-  and whether its effect 0 is GunValkyrie's I3DL2 reverb (whose C port
-  needs Orta's DirectSound I3DL2 conversion, not looked up yet).
+  standard image, loaded each stage), scrambled as GunValkyrie's is
+  (`tools/dsp_image.py` finds the key routine in Orta's XBE, one match).
+  20 effects, laid out as GunValkyrie's (`tools/dsp_image.py`): 0 an
+  I3DL2 reverb (1211 code words, 554 state) on bin 10 into bins 6-9, 1
+  the crosstalk on 6-9, 2-9 the speaker mix, 10-16 effects on the FX
+  sends, 17 a meter, 18-19 the fronts into the backs. Its chain
+  (`tools/dsp_chain.py`), as GunValkyrie's: FL -> FL + 0.5 BL, FR -> FR +
+  0.5 BR; C, LFE, BL, BR as they are; 3D FL (6) -> 0.5 FL, 0.5 C, 0.5 LFE,
+  0.25 BL, 3D FR (7) likewise; 3D BL (8) -> 0.5 BL, 0.5 LFE, 3D BR (9)
+  likewise; bin 10 nothing directly (effect 0 takes it); the crosstalk a
+  -74 dB tail. src/audio/mixer.c chain() runs that matrix and
+  src/audio/xreverb.c effect 0 (GunValkyrie Recomp's C port), once the
+  game downloads the image; until then (and in pd1, which has no image)
+  the 3D bins go to their corner speakers and our own reverb runs.
+  In stereo that puts a 3D voice ahead at 0.69 of its level on each side
+  (0.5 front, 0.35 centre, 0.18 back folded in) where the bins straight to
+  the speakers gave 0.5.
+- The I3DL2 commit (0x002C6078) reads effect 0's state words 0-69 from
+  the DSP (0x002C5BE5), converts them (0x002CB022 with helpers
+  0x002CA8CD-0x002CAF4B, x87), sets the flags word's bit 2 and writes
+  words 70-135 back (0x002C5B3C). 0x002CB022 first turns the 14 delay
+  lines' sizes from bytes into samples (0x002CAB36); the commit would do
+  that once more before it only if the word at 0x002DF7E4 were non-zero,
+  and nothing writes it (0 in the XBE, one reader). So Orta's reverb
+  decays as asked: run on Orta's own DSP code and conversion
+  (`tools/dsp_reverb_ir.py`, the Bathroom preset, decay 1.49 s), T20
+  1.39-1.49 s, -11 to -12 dB under the send, onset 7 ms. GunValkyrie's
+  4134 commit always converts twice: its reverb lasts 4x as long as asked.
+  Our C effect 0 on the same words matches that DSP run to -42 dB, a
+  32-sample frame later.
 - Pitch (0x002C37B6 -> 0x002C28B3): XAudioCalculatePitch (0x002C1302,
   0x002C6926) is round(4096 log2(hz * (1 / 48000.0f))) with the x87's
   rounding, 0 at 48 kHz; 0x002C705C adds a 3D voice's Doppler pitch and

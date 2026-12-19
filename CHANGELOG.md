@@ -15,8 +15,12 @@
   - A sound starts on the chip's next 32-sample beat, as on the Xbox.
   - 3D sounds through the 3D filter: the filters are now read in the sound
     chip's own number format. The ear away from a sound is now the
-    quieter one; before, its bass was louder than the near ear's. 3D
-    sounds straight ahead are about 3 dB quieter.
+    quieter one; before, its bass was louder than the near ear's.
+  - 3D sounds and the reverb now reach the speakers through the Xbox's
+    own effects program from the game disc, as on the console: 3D sounds
+    spread a little into the centre and back speakers, and the echo in
+    rooms (the episode 1 boss fight) is the Xbox's own reverb, set up by
+    the game's own code, instead of ours.
   - 5.1: the subwoofer channel is low-passed at 120 Hz, as the Xbox's
     Dolby Digital encoder does.
   - Sounds the game makes without setting a volume headroom get the

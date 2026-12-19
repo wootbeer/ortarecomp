@@ -243,6 +243,7 @@ if(EXISTS "${PDO_GEN_DIR}/recomp_dispatch.c")
         src/audio/mixer.c
         src/audio/aix.c
         src/audio/reverb.c
+        src/audio/xreverb.c
         src/gfx/renderer.c
         src/gfx/overlay.c
         src/gfx/vsh_spec.c

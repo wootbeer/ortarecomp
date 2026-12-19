@@ -12,14 +12,14 @@ src/audio/reverb.c; nothing here runs in the game.
 2. Reads the reverb's state back as DirectSound does and runs DirectSound's
    own I3DL2 conversion on it (x86 code from the XBE, under the Unicorn
    emulator: pip install unicorn), then writes words 70-135 back and sets
-   the new-settings flag. --once skips the library's first, extra length
-   conversion (0x00196E2A), to show the reverb as it was meant to be.
+   the new-settings flag. --once skips GunValkyrie's library's first,
+   extra length conversion (0x00196E2A), to show the reverb as meant.
 3. Runs 32-sample frames with an impulse of 0.5 on mixbin 10 (the I3DL2
    send) and records the four outputs, mixbins 6-9 (FL FR BL BR).
 
-The x86 addresses are GunValkyrie's (XDK 4134 DSOUND; Orta's, XDK 4928,
-are not looked up yet: docs/orta-facts.md); the tool refuses
-another XBE. Output goes where --out says (keep it under build/, never
+The x86 addresses are GunValkyrie's (XDK 4134) and Orta's (XDK 4928),
+chosen by the XBE's title ID; the tool refuses another XBE. --once
+matters only for GunValkyrie's, which converts the lengths twice. Output goes where --out says (keep it under build/, never
 commit it): a 4-channel 32-bit float WAV at 48 kHz.
 """
 import argparse
@@ -32,9 +32,13 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import dsp_image  # noqa: E402
 from dsp56k_sim import Sim, s24  # noqa: E402
 
-TITLE_ID = 0x5345000B
-CONVERT_LENGTHS = 0x00196E2A        # bytes -> samples, 14 delay lengths
-CONVERT_I3DL2 = 0x001972EB          # calls CONVERT_LENGTHS again itself
+# Each title's DirectSound: the delay lengths' conversion (bytes ->
+# samples), the I3DL2 conversion (which calls the first itself), and
+# whether the commit converts the lengths once more before it.
+TITLES = {
+    0x5345000B: ('GunValkyrie', 0x00196E2A, 0x001972EB, True),   # 0x00192D94: always
+    0x53450007: ('Orta', 0x002CAB36, 0x002CB022, False),         # 0x002C6078: only if
+}                                                                # [0x002DF7E4], never set
 STATE_X = 0x80                      # effect 0's state in X memory
 EFFECT_END = 0x4BA                  # effect 0 branches here when done
 BIN = lambda n: 0xC00 + 0x20 * n    # mixbin n as the effects address it
@@ -45,6 +49,8 @@ BIN = lambda n: 0xC00 + 0x20 * n    # mixbin n as the effects address it
 PRESETS = {
     'play': (-1200, 0, 0.0, 1.65, 1.50, -1363, 0.008, -1153, 0.012, 100.0, 100.0, 5000.0),
     'title': (-1000, -6000, 0.0, 0.17, 0.10, -1204, 0.001, 207, 0.002, 100.0, 100.0, 5000.0),
+    # I3DL2's Bathroom preset: Orta's boss fight in episode 1
+    'bathroom': (-1000, -1200, 0.0, 1.49, 0.54, -370, 0.007, 1030, 0.011, 100.0, 60.0, 5000.0),
 }
 INT_FIELDS = (0, 1, 5, 7)
 
@@ -54,7 +60,7 @@ def listener_bytes(p):
                     for i, v in enumerate(p))
 
 
-def convert(xbe, state, params, once):
+def convert(xbe, state, params, once, fns):
     """DirectSound's conversion on `state` (words). Returns the new words."""
     try:
         from unicorn import Uc, UC_ARCH_X86, UC_MODE_32
@@ -88,13 +94,14 @@ def convert(xbe, state, params, once):
         mu.reg_write(UC_X86_REG_ESP, sp)
         mu.reg_write(UC_X86_REG_ECX, obj)
         mu.emu_start(fn, done)
-    if not once:
-        call(CONVERT_LENGTHS)       # as 0x00192D94 does before the next call
-    call(CONVERT_I3DL2)
+    lengths, i3dl2, extra = fns
+    if extra and not once:
+        call(lengths)               # as GunValkyrie's commit does before the next call
+    call(i3dl2)
     return list(struct.unpack('<%dI' % len(state), mu.mem_read(obj + 4, 4 * len(state))))
 
 
-def run(xbe, image, params, seconds, once, log=print):
+def run(xbe, image, params, seconds, once, fns, log=print):
     d, effects = dsp_image.load(xbe, image)
     e = effects[0]
     code = struct.unpack_from('<%dI' % (e[1] // 4), d, e[0])
@@ -117,7 +124,7 @@ def run(xbe, image, params, seconds, once, log=print):
 
     frame(0)                                     # the effect's own set-up
     words = [sim.xram[STATE_X + i] for i in range(len(state))]
-    new = convert(xbe, words, params, once)
+    new = convert(xbe, words, params, once, fns)
     for i in range(70, 136):
         sim.xram[STATE_X + i] = new[i] & 0xffffff
     sim.xram[STATE_X + 4] |= 4                   # new settings
@@ -168,9 +175,11 @@ def main():
     a = ap.parse_args()
     xbe = open(a.xbe, 'rb').read()
     cert = struct.unpack_from('<I', xbe, 0x118)[0] - struct.unpack_from('<I', xbe, 0x104)[0]
-    if struct.unpack_from('<I', xbe, cert + 8)[0] != TITLE_ID:
-        sys.exit('not GunValkyrie\'s XBE: the conversion addresses are its own')
-    out = run(xbe, open(a.image, 'rb').read(), PRESETS[a.preset], a.seconds, a.once)
+    title = TITLES.get(struct.unpack_from('<I', xbe, cert + 8)[0])
+    if not title:
+        sys.exit('an XBE this tool has no DirectSound addresses for')
+    print('%s\'s DirectSound' % title[0])
+    out = run(xbe, open(a.image, 'rb').read(), PRESETS[a.preset], a.seconds, a.once, title[1:])
     for name, x in zip(('FL', 'FR', 'BL', 'BR'), out):
         energy = sum(v * v for v in x)
         onset = next((i for i, v in enumerate(x) if abs(v) > 1e-6), 0)

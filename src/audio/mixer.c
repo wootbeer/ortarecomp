@@ -13,6 +13,7 @@
  */
 
 #include "audio/mixer.h"
+#include "audio/xreverb.h"
 #include "config.h"
 
 #include <SDL3/SDL.h>
@@ -27,8 +28,8 @@
 #define XADPCM_BLOCK   36      /* bytes per channel per block */
 #define MAX_PACKETS    64
 #define RING           32      /* the interpolator's window, frames (a power of 2) */
-/* Mixing columns: mixbins 0-10, the speaker bins, the 3D bins (6-9; no
- * voice feeds them yet: docs/orta-facts.md) and the reverb send. */
+/* Mixing columns: mixbins 0-10, the speaker bins, the 3D bins and the
+ * reverb send. */
 #define SEND           PDO_BIN_I3DL2
 #define COLUMNS        (PDO_BIN_I3DL2 + 1)
 
@@ -185,6 +186,7 @@ static SDL_Mutex *lock;
 static SDL_AudioStream *stream;
 static int out_channels = 2;        /* 2, or 6 for 5.1 */
 static bool out_mono;               /* 2 channels, both the mono fold */
+static bool xreverb_on;             /* the game's DSP image loaded: its reverb and chain */
 static SDL_Thread *pacer;
 static SDL_AtomicInt pacer_quit;
 
@@ -339,9 +341,11 @@ static void ears_process(voice *v, float s, float e[2])
  * right, the centre and LFE both. */
 static float ear_mix(uint32_t bin, const float e[2])
 {
-    if (bin == PDO_BIN_FRONT_LEFT || bin == PDO_BIN_BACK_LEFT)
+    if (bin == PDO_BIN_FRONT_LEFT || bin == PDO_BIN_BACK_LEFT ||
+        bin == PDO_BIN_3D_FRONT_LEFT || bin == PDO_BIN_3D_BACK_LEFT)
         return e[0];
-    if (bin == PDO_BIN_FRONT_RIGHT || bin == PDO_BIN_BACK_RIGHT)
+    if (bin == PDO_BIN_FRONT_RIGHT || bin == PDO_BIN_BACK_RIGHT ||
+        bin == PDO_BIN_3D_FRONT_RIGHT || bin == PDO_BIN_3D_BACK_RIGHT)
         return e[1];
     return 0.5f * (e[0] + e[1]);
 }
@@ -362,17 +366,46 @@ static float side_gain(const voice *v, uint32_t bin)
  * DirectSound's per-bin volumes (0x002C6E40) give the I3DL2 bin the voice's
  * distance attenuation plus its I3DL2 room level. (The room path's own
  * extra rolloff, flRoomRolloffFactor, is 0 wherever Orta sets it.) */
+/* A 3D voice's default mixbins are the 3D bins (6-9), each a corner of the
+ * room: its pan, model head or HRTF works out a gain for each corner as for
+ * the corner speaker, and the voice then feeds the 3D bin in its place, for
+ * the effects chain to take to the speakers (chain()). */
+static uint32_t speaker_of(uint32_t bin)
+{
+    static const uint8_t corner[4] = { PDO_BIN_FRONT_LEFT, PDO_BIN_FRONT_RIGHT,
+                                       PDO_BIN_BACK_LEFT, PDO_BIN_BACK_RIGHT };
+    return bin >= 6 && bin <= 9 ? corner[bin - 6] : bin;
+}
+
 static void update_gains(voice *v)
 {
-    bool sends = false;
+    bool sends = false, fronts = false, corners = false, speakers = false;
 
     v->target_dirty = true;
     float dist = v->desc.positional ? v->dist : 1.0f;
+    int fl = 0, fr = 0;
+
+    /* Stereo output: a voice that feeds the front pair plays from it. In
+     * Mad Dash (XDK 3936) a mono voice's default mixbins were all six
+     * speakers, meant for 5.1; folding its centre and backs into each side
+     * as well put the same signal in three times, 7.7 dB over a stereo
+     * voice at the same level. Orta's 2D voices feed the front pair
+     * alone (DirectSound's default), and its 3D voices the 3D bins and the
+     * reverb send, so this should never apply here. */
+    for (int i = 0; i < v->desc.bin_count; i++) {
+        uint32_t b = v->desc.bins[i].bin;
+        fl |= speaker_of(b) == PDO_BIN_FRONT_LEFT;
+        fr |= speaker_of(b) == PDO_BIN_FRONT_RIGHT;
+        corners |= b >= PDO_BIN_3D_FRONT_LEFT && b <= PDO_BIN_3D_BACK_RIGHT;
+        speakers |= b < PDO_BIN_SPEAKERS;
+    }
+    corners = corners && !speakers;
+    fronts = out_channels == 2 && fl && fr && !v->pan6;
 
     memset(v->gain, 0, sizeof v->gain);
     for (int i = 0; i < v->desc.bin_count; i++) {
         int ch = v->desc.channels == 1 ? 0 : i % v->desc.channels;
-        uint32_t bin = v->desc.bins[i].bin;
+        uint32_t bin = speaker_of(v->desc.bins[i].bin);
         if (bin < PDO_BIN_SPEAKERS && v->pan6) {
             /* 5.1: the loudest speaker bin's level, spread over the
              * corners by where the voice is (a stereo voice's two channels
@@ -389,6 +422,12 @@ static void update_gains(voice *v)
             float g = db100_to_gain(v->desc.bins[i].volume) * side_gain(v, bin) * v->direct;
             v->gain[ch][bin] = g * v->hrtf_front;
             v->gain[ch][bin == PDO_BIN_FRONT_LEFT ? PDO_BIN_BACK_LEFT : PDO_BIN_BACK_RIGHT] = g * v->hrtf_back;
+        } else if (bin < PDO_BIN_SPEAKERS && v->hrtf && corners &&
+                   (bin == PDO_BIN_BACK_LEFT || bin == PDO_BIN_BACK_RIGHT)) {
+            /* HRTF: the back corners take the back share, through the
+             * front ones (above); none when it is all front */
+        } else if (bin < PDO_BIN_SPEAKERS && fronts && bin != PDO_BIN_FRONT_LEFT && bin != PDO_BIN_FRONT_RIGHT) {
+            /* stereo: the front pair only (above) */
         } else if (bin < PDO_BIN_SPEAKERS)
             v->gain[ch][bin] = db100_to_gain(v->desc.bins[i].volume) * side_gain(v, bin) * v->direct *
                                (v->hrtf ? v->hrtf_front : 1.0f);
@@ -403,10 +442,20 @@ static void update_gains(voice *v)
             }
         }
     }
-    /* A 3D voice given no mixbins of its own feeds the reverb too. */
+    /* A 3D voice whose mixbins name no reverb send feeds it all the same. */
     if (v->desc.positional && !sends)
         for (int ch = 0; ch < v->desc.channels; ch++)
             v->gain[ch][SEND] = v->room * dist / (float)v->desc.channels;
+    /* Fed the 3D bins: the corner speakers' gains go to them instead. */
+    if (corners)
+        for (int ch = 0; ch < 2; ch++) {
+            static const uint8_t corner[4] = { PDO_BIN_FRONT_LEFT, PDO_BIN_FRONT_RIGHT,
+                                               PDO_BIN_BACK_LEFT, PDO_BIN_BACK_RIGHT };
+            for (int k = 0; k < 4; k++) {
+                v->gain[ch][PDO_BIN_3D_FRONT_LEFT + k] = v->gain[ch][corner[k]];
+                v->gain[ch][corner[k]] = 0.0f;
+            }
+        }
 }
 
 /* ── Xbox ADPCM ───────────────────────────────────────────────────────────
@@ -757,12 +806,39 @@ static float lfe_lowpass(float in)
     return (float)x;
 }
 
+/* The rest of the DSP effects image, which the Xbox runs on the mixbins
+ * every frame after the reverb: what it does to the speaker bins, measured
+ * on its own code (tools/dsp_chain.py on Orta's image, the same as GunValkyrie's;
+ * docs/orta-facts.md). The 3D bins
+ * reach the speakers at half level, the front pair into the centre too
+ * and all four into LFE (the crosstalk effect, on the image's settings, is
+ * a -74 dB tail, left out); last, each back speaker takes half its front
+ * one. Gains 0.49996-0.5 in the image; the FX sends (11-23) are not mixed. */
+static void chain(float bins[][COLUMNS], int frames)
+{
+    const float h = 0.5f;
+
+    for (int i = 0; i < frames; i++) {
+        float *b = bins[i];
+        float fl = b[PDO_BIN_3D_FRONT_LEFT], fr = b[PDO_BIN_3D_FRONT_RIGHT];
+        float bl = b[PDO_BIN_3D_BACK_LEFT], br = b[PDO_BIN_3D_BACK_RIGHT];
+
+        b[PDO_BIN_FRONT_LEFT] += h * fl;
+        b[PDO_BIN_FRONT_RIGHT] += h * fr;
+        b[PDO_BIN_FRONT_CENTER] += h * (fl + fr);
+        b[PDO_BIN_LOW_FREQUENCY] += h * (fl + fr + bl + br);
+        b[PDO_BIN_BACK_LEFT] += h * bl + h * b[PDO_BIN_FRONT_LEFT];
+        b[PDO_BIN_BACK_RIGHT] += h * br + h * b[PDO_BIN_FRONT_RIGHT];
+    }
+}
+
 /* frames of chs floats (2 or 6). */
 static void mix_block(float *out, int frames, int chs)
 {
     static float bins[BLOCK_FRAMES][COLUMNS];
     static float send[BLOCK_FRAMES];
-    static float room[BLOCK_FRAMES * 2];
+    static float room[BLOCK_FRAMES * 4];
+    bool image = xreverb_on;
     const float k = 0.70710678f;
 
     memset(bins, 0, sizeof(bins[0]) * (size_t)frames);
@@ -792,33 +868,59 @@ static void mix_block(float *out, int frames, int chs)
 
     for (int i = 0; i < frames; i++)
         send[i] = bins[i][SEND];
-    if (stats)
+    if (image) {
+        /* The game's DSP image loaded: the Xbox's reverb (its effect 0)
+         * adds its four channels into the 3D bins 6-9, with the 3D voices,
+         * and the rest of the image takes those to the speakers. */
+        memset(room, 0, sizeof(float) * 4 * (size_t)frames);
+        pdo_xreverb_process(send, room, frames);
         for (int i = 0; i < frames; i++)
-            if (fabsf(send[i]) > stat_send) stat_send = fabsf(send[i]);
-    if (chs == 6) {
-        /* 5.1: the speaker bins as they are (LFE low-passed), the reverb's
-         * two channels around the room (front and back, each -3 dB). */
+            for (int c = 0; c < 4; c++)
+                bins[i][PDO_BIN_3D_FRONT_LEFT + c] += room[i * 4 + c];
+        chain(bins, frames);
+    } else {
+        /* No image (pd1, or before Orta loads one): the 3D bins straight
+         * to their corner speakers, and our own reverb's two channels,
+         * front and back, -3 dB each on 5.1. */
+        for (int i = 0; i < frames; i++) {
+            float *b = bins[i];
+            b[PDO_BIN_FRONT_LEFT] += b[PDO_BIN_3D_FRONT_LEFT];
+            b[PDO_BIN_FRONT_RIGHT] += b[PDO_BIN_3D_FRONT_RIGHT];
+            b[PDO_BIN_BACK_LEFT] += b[PDO_BIN_3D_BACK_LEFT];
+            b[PDO_BIN_BACK_RIGHT] += b[PDO_BIN_3D_BACK_RIGHT];
+        }
         memset(room, 0, sizeof(float) * 2 * (size_t)frames);
         pdo_reverb_process(send, room, frames, PDO_MIX_RATE);
+        for (int i = 0; i < frames; i++) {
+            bins[i][PDO_BIN_FRONT_LEFT] += (chs == 6 ? k : 1.0f) * room[i * 2];
+            bins[i][PDO_BIN_FRONT_RIGHT] += (chs == 6 ? k : 1.0f) * room[i * 2 + 1];
+            if (chs == 6) {
+                bins[i][PDO_BIN_BACK_LEFT] += k * room[i * 2];
+                bins[i][PDO_BIN_BACK_RIGHT] += k * room[i * 2 + 1];
+            }
+        }
+    }
+    if (stats)
+        for (int i = 0; i < frames; i++) {
+            if (fabsf(send[i]) > stat_send) stat_send = fabsf(send[i]);
+            for (int c = 0; c < (image ? 4 : 2); c++)
+                if (fabsf(room[i * (image ? 4 : 2) + c]) > stat_room) stat_room = fabsf(room[i * (image ? 4 : 2) + c]);
+        }
+
+    if (chs == 6) {
         for (int i = 0; i < frames; i++) {
             memcpy(out + i * 6, bins[i], 6 * sizeof(float));
             out[i * 6 + PDO_BIN_LOW_FREQUENCY] = lfe_lowpass(bins[i][PDO_BIN_LOW_FREQUENCY]);
-            out[i * 6 + PDO_BIN_FRONT_LEFT] += k * room[i * 2];
-            out[i * 6 + PDO_BIN_FRONT_RIGHT] += k * room[i * 2 + 1];
-            out[i * 6 + PDO_BIN_BACK_LEFT] += k * room[i * 2];
-            out[i * 6 + PDO_BIN_BACK_RIGHT] += k * room[i * 2 + 1];
         }
     } else {
-        /* Fold the speaker bins to stereo as the Xbox's encoder DSP (EP)
-         * folds them, LFE left out: L = FL + k C + k BL, R = FR + k C +
-         * k BR; then the reverb's two channels; mono, both channels
-         * (L + R) / 2. */
-        memset(room, 0, sizeof(float) * 2 * (size_t)frames);
-        pdo_reverb_process(send, room, frames, PDO_MIX_RATE);
+        /* Fold the speaker bins as the Xbox does: its encoder DSP (EP)
+         * runs DirectSound's stereo or mono program (found in GunValkyrie
+         * Recomp) on the five main bins, LFE left out: L = FL + k C + k BL,
+         * R = FR + k C + k BR; mono, both channels (L + R) / 2. */
         for (int i = 0; i < frames; i++) {
             float *b = bins[i];
-            float l = b[PDO_BIN_FRONT_LEFT] + k * b[PDO_BIN_FRONT_CENTER] + k * b[PDO_BIN_BACK_LEFT] + room[i * 2];
-            float r = b[PDO_BIN_FRONT_RIGHT] + k * b[PDO_BIN_FRONT_CENTER] + k * b[PDO_BIN_BACK_RIGHT] + room[i * 2 + 1];
+            float l = b[PDO_BIN_FRONT_LEFT] + k * b[PDO_BIN_FRONT_CENTER] + k * b[PDO_BIN_BACK_LEFT];
+            float r = b[PDO_BIN_FRONT_RIGHT] + k * b[PDO_BIN_FRONT_CENTER] + k * b[PDO_BIN_BACK_RIGHT];
 
             if (out_mono)
                 l = r = 0.5f * (l + r);
@@ -826,9 +928,6 @@ static void mix_block(float *out, int frames, int chs)
             out[i * 2 + 1] = r;
         }
     }
-    if (stats)
-        for (int i = 0; i < frames * 2; i++)
-            if (fabsf(room[i]) > stat_room) stat_room = fabsf(room[i]);
     SDL_UnlockMutex(lock);
 
     for (int i = 0; i < frames * chs; i++) {
@@ -1244,10 +1343,20 @@ void pdo_voice_set_i3dl2(int id, int32_t direct, int32_t room)
     WITH_VOICE(id, v->direct = db100_to_gain(direct); v->room = db100_to_gain(room); update_gains(v));
 }
 
-void pdo_mixer_set_i3dl2(const pdo_i3dl2 *env)
+void pdo_mixer_reverb_image(const uint32_t *state)
+{
+    SDL_LockMutex(lock);
+    pdo_xreverb_image(state);
+    xreverb_on = true;
+    SDL_UnlockMutex(lock);
+}
+
+void pdo_mixer_set_i3dl2(const pdo_i3dl2 *env, const uint32_t *conv)
 {
     SDL_LockMutex(lock);
     pdo_reverb_set(env);
+    if (xreverb_on)
+        pdo_xreverb_set(env, conv);
     SDL_UnlockMutex(lock);
 }
 

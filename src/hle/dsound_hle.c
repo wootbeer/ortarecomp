@@ -32,6 +32,7 @@
 
 #include "audio/aix.h"
 #include "audio/mixer.h"
+#include "audio/xreverb.h"
 #include "config.h"
 #include "guest/guest.h"
 #include "xbox_memory_layout.h"
@@ -212,6 +213,16 @@ void sub_002C4833(void)
             vd.bins[vd.bin_count].volume = (int32_t)MEM32(pairs + i * 8 + 4);
             vd.bin_count++;
         }
+    } else if (vd.positional) {
+        /* DirectSound's default for a 3D buffer (table 0x002DF55C): the 3D
+         * bins (front left, back left, front right, back right) and the
+         * reverb send. pd1's library is not checked; the mixer takes the
+         * 3D bins to the corner speakers while no DSP image is loaded. */
+        static const uint32_t d3[5] = { PDO_BIN_3D_FRONT_LEFT, PDO_BIN_3D_BACK_LEFT, PDO_BIN_3D_FRONT_RIGHT,
+                                        PDO_BIN_3D_BACK_RIGHT, PDO_BIN_I3DL2 };
+        for (int i = 0; i < 5; i++)
+            vd.bins[i].bin = d3[i];
+        vd.bin_count = 5;
     } else {
         /* The default routing: a mono buffer to both front speakers, a stereo
          * one left to left and right to right. */
@@ -284,13 +295,60 @@ void sub_002C379E(void) { RETURN(4, DS_OK); }
 #define FX_STATE_BYTES 4096
 static uint32_t fx_desc;
 
+/* Effect 0's state words, as the DSP's first frame leaves them (the
+ * part DirectSound's conversion reads: words 0-0x45), or none. */
+static uint32_t fx0_state[PDO_XREVERB_STATE_WORDS];
+static bool fx0_loaded;
+
+/* The reverb's state from the image: plain words in the file (only the
+ * code is scrambled). Layout: 0x804 the code's size in words, 0x80C the
+ * states', code from 0x818 and the states after it, then the effect table
+ * (a count, a word, 32 bytes an effect: code offset and size, state offset
+ * and size, in bytes). */
+static void load_reverb(uint32_t image, uint32_t bytes)
+{
+    uint32_t code_w, state_w, tab, off, size;
+
+    if (!image || bytes < 0x818)
+        return;
+    code_w = MEM32(image + 0x804);
+    state_w = MEM32(image + 0x80C);
+    if (code_w > bytes / 4 || state_w > bytes / 4)
+        return;
+    tab = 0x818 + (code_w + state_w) * 4;
+    if (tab + 8 + 32 > bytes || MEM32(image + tab) == 0)
+        return;
+    off = MEM32(image + tab + 8 + 8);
+    size = MEM32(image + tab + 8 + 12);
+    if (size != sizeof fx0_state || off > bytes || size > bytes - off)
+        return;
+    for (int i = 0; i < PDO_XREVERB_STATE_WORDS; i++)
+        fx0_state[i] = MEM32(image + off + 4 * (uint32_t)i);
+    if (!pdo_xreverb_image_ok(fx0_state, PDO_XREVERB_STATE_WORDS)) {
+        SDL_Log("dsound: the DSP image's effect 0 is not the reverb this build knows: our own reverb instead");
+        return;
+    }
+    pdo_mixer_reverb_image(fx0_state);
+    /* What the effect's first frame writes before DirectSound reads it
+     * back: its 31 buffer addresses (0x10 apart) and its 14 delay lines'
+     * scratch bases, each after the last. */
+    for (int i = 1; i < 31; i++)
+        fx0_state[0x0b + i] = fx0_state[0x0b] + 0x10 * (uint32_t)i;
+    fx0_state[0x2a] = fx0_state[0];
+    for (int i = 1; i < 14; i++)
+        fx0_state[0x2a + 2 * i] = fx0_state[0x28 + 2 * i] + fx0_state[0x29 + 2 * i] + 1;
+    fx0_loaded = true;
+    SDL_Log("dsound: the Xbox reverb loaded from the game's DSP image");
+}
+
 /* IDirectSound_DownloadEffectsImage(pDS, pvImage, dwSize, pImageLoc, ppDesc) */
 void sub_002C2446(void)
 {
     uint32_t pp = ARG(4);
 
-    note_once("DSP effects image (reverb)");
     TRACE("DownloadEffectsImage %u bytes at 0x%08x, image loc 0x%08x", ARG(2), ARG(1), ARG(3));
+    if (!fx0_loaded)
+        load_reverb(ARG(1), ARG(2));
     if (!fx_desc) {
         fx_desc = guest_alloc(8 + FX_COUNT * 32);
         if (!fx_desc)
@@ -387,10 +445,9 @@ static float fval(uint32_t v)
  * xbox-apu-hrtf and the probes behind hakuX-lr; facts only; found for
  * GunValkyrie Recomp). Read as sign-magnitude / 512 before, the far ear
  * was the louder one at low frequencies. The level is the format's own,
- * / 2048: where the Xbox's DSP effects chain then takes the 3D bins is
- * not measured for Orta yet (docs/orta-facts.md), so they reach the front
- * pair as they are. PDO_HRTF=n divides by n instead, PDO_HRTF=0 is the
- * same as Off. */
+ * / 2048, with nothing added: the DSP image's chain takes the 3D bins to
+ * the speakers (mixer.c chain(), measured on Orta's image). PDO_HRTF=n
+ * divides by n instead, PDO_HRTF=0 is the same as Off. */
 static float hrtf_scale(void)
 {
     static float scale = -1.0f;
@@ -598,6 +655,49 @@ void sub_002C44A4(void)
     RETURN(12, DS_OK);
 }
 void sub_002C44C8(void) { RETURN(20, DS_OK); }  /* SetVelocity */
+/* A guest __thiscall function with no arguments. */
+static bool call_guest_this(uint32_t fn_va, uint32_t self)
+{
+    recomp_func_t fn = recomp_lookup_manual(fn_va);
+
+    if (!fn)
+        fn = recomp_lookup(fn_va);
+    if (!fn)
+        return false;
+    g_ecx = self;
+    g_esp -= 4;
+    MEM32(g_esp) = 0;   /* return address; the callee pops it */
+    fn();
+    return true;
+}
+
+/* The reverb's words for a listener, by DirectSound's own conversion run
+ * as the library runs it on a commit (0x002C6078): on an object holding a
+ * pointer to the listener's fields and the effect's state, the whole
+ * conversion (0x002CB022), which converts the delay lines' sizes from
+ * bytes to samples itself first (0x002CAB36). Orta's commit would convert
+ * them once more before it only if a flag at 0x002DF7E4 were set, and
+ * nothing sets it (GunValkyrie's 4134 always does, and its reverb lasts
+ * 4x as long as asked; Orta's does not). Its words 0x46 on go to the DSP.
+ * Orta only: pd1 loads no image. */
+static bool convert_i3dl2(uint32_t params, uint32_t *conv)
+{
+    static uint32_t obj;
+
+    if (!fx0_loaded)
+        return false;
+    if (!obj && !(obj = guest_alloc(4 + sizeof fx0_state)))
+        return false;
+    MEM32(obj) = params;
+    for (int i = 0; i < PDO_XREVERB_STATE_WORDS; i++)
+        MEM32(obj + 4 + 4 * (uint32_t)i) = fx0_state[i];
+    if (!PROG_VA(0x002CB022u, 0u) || !call_guest_this(PROG_VA(0x002CB022u, 0u), obj))
+        return false;
+    for (int i = 0; i < PDO_XREVERB_CONV_WORDS; i++)
+        conv[i] = MEM32(obj + 4 + 4 * (uint32_t)(PDO_XREVERB_CONV_FIRST + i)) & 0xffffff;
+    return true;
+}
+
 /* IDirectSound_SetI3DL2Listener(pDS, pds3dl, dwApply). DSI3DL2LISTENER:
  * lRoom, lRoomHF, flRoomRolloffFactor, flDecayTime, flDecayHFRatio,
  * lReflections, flReflectionsDelay, lReverb, flReverbDelay, flDiffusion,
@@ -615,7 +715,9 @@ void sub_002C44FD(void)
             .reverb_delay = fval(MEM32(p + 32)), .diffusion = fval(MEM32(p + 36)),
             .density = fval(MEM32(p + 40)), .hf_reference = fval(MEM32(p + 44)),
         };
-        pdo_mixer_set_i3dl2(&env);
+        uint32_t conv[PDO_XREVERB_CONV_WORDS];
+
+        pdo_mixer_set_i3dl2(&env, convert_i3dl2(p, conv) ? conv : NULL);
     }
     if (p)
         TRACE("SetI3DL2Listener room %d hf %d rolloff %.2f decay %.2f s hf ratio %.2f "

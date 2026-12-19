@@ -109,11 +109,12 @@ offsets and the nearest game function (`sub_XXXXXXXX`), no symbols needed.
 6. Sound: the mixbins' -6 dB headroom, the reverb send by distance and
    the HRTF filters (the chip's minifloat taps / 2048, from GunValkyrie
    Recomp's v0.1.4 with the APU's resampler, gain curve and glides, pitch
-   steps, LFE low-pass, Mono, the guest CPU's time slice) are in; up to 12
-   machine-gun copies at once are the game's own. Next, with the disc's
-   dsstdfx.bin: `tools/dsp_chain.py` for where the image's chain takes the
-   3D bins (then default 3D mixbins 6-9 and `chain()` as GunValkyrie's
-   mixer has), and whether its effect 0 is the reverb GunValkyrie runs in C.
+   steps, LFE low-pass, Mono, the guest CPU's time slice) are in, and the
+   game's DSP image as the Xbox runs it: 3D voices on the 3D bins, the
+   image's chain (measured on Orta's image) and its reverb in C
+   (src/audio/xreverb.c) on DirectSound's own conversion, which in Orta
+   converts once (GunValkyrie's twice). Up to 12 machine-gun copies at
+   once are the game's own. To check by ear on the owner's machine.
 7. The original Panzer Dragoon (Pandora's Box, `pd1.xbe`): a second
    program, generated on its own into `gen-pd1/` (`recomp.py --program
    pd1`), linked in beside Orta, run alone with `--boot --program pd1`.
