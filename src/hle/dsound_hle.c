@@ -79,6 +79,7 @@ static struct {
     float pos[3], min_dist, max_dist;
     float rolloff;   /* its own rolloff factor, times the listener's; 1 by default */
     float vel[3], distance_factor, doppler;   /* Doppler only; factors 1 by default */
+    int32_t i3dl2_direct, i3dl2_room;         /* SetI3DL2Source's lDirect, lRoom */
     uint32_t mode;
 } src3d[MAX_3D];
 
@@ -559,6 +560,13 @@ static void apply_3d(int id)
 
     if (id <= 0 || id >= MAX_3D || !src3d[id].used)
         return;
+    /* The I3DL2 source levels, like the distance and the shares, are added
+     * to a voice's bins only when it is 3D and its mode is not disabled
+     * (0x002C6E40). */
+    if (src3d[id].mode == DS3DMODE_DISABLE)
+        pdo_voice_set_i3dl2(id, 0, 0);
+    else
+        pdo_voice_set_i3dl2(id, src3d[id].i3dl2_direct, src3d[id].i3dl2_room);
     if (src3d[id].mode == DS3DMODE_DISABLE) {
         pdo_voice_set_doppler(id, 0);
         pdo_voice_set_3d_distance(id, 1.0f);
@@ -1267,6 +1275,17 @@ void sub_002C3985(void)
 /* SetI3DL2Source(pBuf, pds3db, dwApply). DSI3DL2BUFFER: lDirect, lDirectHF,
  * lRoom, lRoomHF, flRoomRolloffFactor, Obstruction {lHFLevel, flLFRatio},
  * Occlusion {lHFLevel, flLFRatio}. */
+/* Said once: the game set I3DL2 source levels on a 2D voice, which
+ * DirectSound leaves out of its volumes. */
+static void log_2d_i3dl2(const char *what)
+{
+    static bool seen;
+    if (!seen) {
+        seen = true;
+        SDL_Log("dsound: I3DL2 source levels on a 2D %s: no effect, as on the Xbox", what);
+    }
+}
+
 static void trace_i3dl2_source(const char *what, uint32_t obj, uint32_t p)
 {
     static bool seen;
@@ -1291,9 +1310,15 @@ static void trace_i3dl2_source(const char *what, uint32_t obj, uint32_t p)
 /* IDirectSoundBuffer_SetI3DL2Source */
 void sub_002C39A9(void)
 {
+    int id = src_of(ARG(0));
+
     trace_i3dl2_source("buffer SetI3DL2Source", ARG(0), ARG(1));
-    if (ARG(1))
-        pdo_voice_set_i3dl2(voice_of(ARG(0)), (int32_t)MEM32(ARG(1)), (int32_t)MEM32(ARG(1) + 8));
+    if (ARG(1) && id) {
+        src3d[id].i3dl2_direct = (int32_t)MEM32(ARG(1));
+        src3d[id].i3dl2_room = (int32_t)MEM32(ARG(1) + 8);
+        apply_3d(id);
+    } else if (ARG(1))
+        log_2d_i3dl2("buffer");
     RETURN(12, DS_OK);
 }
 
@@ -1705,9 +1730,10 @@ void sub_002C3ABD(void) { RETURN(12, DS_OK); }  /* SetRolloffFactor */
 /* IDirectSoundStream_SetI3DL2Source */
 void sub_002C3AD5(void)
 {
+    /* Orta's one stream is 2D (created with flags 0), so, as for a 2D
+     * buffer, DirectSound adds no I3DL2 source levels (0x002C6E40). */
     trace_i3dl2_source("stream SetI3DL2Source", ARG(0), ARG(1));
     if (ARG(1) && stream_of(ARG(0)))
-        pdo_voice_set_i3dl2(stream_of(ARG(0))->voice, (int32_t)MEM32(ARG(1)),
-                            (int32_t)MEM32(ARG(1) + 8));
+        log_2d_i3dl2("stream");
     RETURN(12, DS_OK);
 }

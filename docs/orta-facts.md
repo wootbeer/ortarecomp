@@ -312,6 +312,15 @@ virtual addresses in the USA `default.xbe`.
   its own flags say they changed; the values are run-time. Its one
   stream (0x228FB5) is created with flags 0, so the stream 3D calls it
   makes (0x2299AC, 0x229A01) do nothing on the Xbox either.
+- Default mixbins (0x002C15FE): a 3D buffer gets 0x002DF55C (6, 8, 7, 9,
+  10); otherwise the table at 0x2CCA64 by channels / 2: mono and stereo
+  the front pair (0, 1), 4 channels the corners, 6 all six speakers
+  (Mad Dash's 3936 gives a mono voice all six). Orta creates every buffer
+  with no mixbins (its description zeroed, 0x222B4F), so these are what
+  it plays. The per-bin volumes (0x002C6E40) add the distance, the
+  front/back shares and the I3DL2 source's lDirect/lRoom only for a 3D
+  buffer whose mode is not disabled; a 2D voice takes its bin volumes
+  alone.
 - Not used in episode 1 (a play to the boss, 385 s, logged): envelopes,
   LFOs and voice filters (SetEG, SetLFO, SetFilter, buffers and streams),
   and SetI3DL2Source's HF levels, obstruction and occlusion (all 0; only
