@@ -413,28 +413,23 @@ static uint32_t speaker_of(uint32_t bin)
 
 static void update_gains(voice *v)
 {
-    bool sends = false, fronts = false, corners = false, speakers = false;
+    bool sends = false, backs_off = false, corners = false, speakers = false;
 
     v->target_dirty = true;
     float dist = v->desc.positional ? v->dist : 1.0f;
-    int fl = 0, fr = 0;
 
-    /* Stereo output: a voice that feeds the front pair plays from it. In
-     * Mad Dash (XDK 3936) a mono voice's default mixbins were all six
-     * speakers, meant for 5.1; folding its centre and backs into each side
-     * as well put the same signal in three times, 7.7 dB over a stereo
-     * voice at the same level. Orta's 2D voices feed the front pair
-     * alone (DirectSound's default), and its 3D voices the 3D bins and the
-     * reverb send, so this should never apply here. */
     for (int i = 0; i < v->desc.bin_count; i++) {
         uint32_t b = v->desc.bins[i].bin;
-        fl |= speaker_of(b) == PDO_BIN_FRONT_LEFT;
-        fr |= speaker_of(b) == PDO_BIN_FRONT_RIGHT;
         corners |= b >= PDO_BIN_3D_FRONT_LEFT && b <= PDO_BIN_3D_BACK_RIGHT;
         speakers |= b < PDO_BIN_SPEAKERS;
     }
     corners = corners && !speakers;
-    fronts = out_channels == 2 && fl && fr && !v->pan6;
+    /* Two-channel output (stereo, mono, headphones): DirectSound gives a 3D
+     * voice no back share unless the listener is set up for surround
+     * (0x002C520B: all front, back -10000), so its back 3D bins stay
+     * silent. 2D voices feed every bin they name; the stereo fold takes
+     * the centre and backs to the sides, as the Xbox's encoder does. */
+    backs_off = out_channels == 2 && corners && !v->pan6;
 
     memset(v->gain, 0, sizeof v->gain);
     for (int i = 0; i < v->desc.bin_count; i++) {
@@ -460,8 +455,9 @@ static void update_gains(voice *v)
                    (bin == PDO_BIN_BACK_LEFT || bin == PDO_BIN_BACK_RIGHT)) {
             /* HRTF: the back corners take the back share, through the
              * front ones (above); none when it is all front */
-        } else if (bin < PDO_BIN_SPEAKERS && fronts && bin != PDO_BIN_FRONT_LEFT && bin != PDO_BIN_FRONT_RIGHT) {
-            /* stereo: the front pair only (above) */
+        } else if (bin < PDO_BIN_SPEAKERS && backs_off &&
+                   (bin == PDO_BIN_BACK_LEFT || bin == PDO_BIN_BACK_RIGHT)) {
+            /* two channels: no back share (above) */
         } else if (bin < PDO_BIN_SPEAKERS)
             v->gain[ch][bin] = db100_to_gain(v->desc.bins[i].volume) * side_gain(v, bin) * v->direct *
                                (v->hrtf ? v->hrtf_front : 1.0f);
