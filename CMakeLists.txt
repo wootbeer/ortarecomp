@@ -95,6 +95,11 @@ foreach(patch ${PDO_SDL_PATCHES})
 endforeach()
 add_subdirectory(external/SDL EXCLUDE_FROM_ALL)
 
+# CHD disc images (src/xiso.c): libchdr, static, without its tests.
+set(CHDR_WANT_TESTS OFF CACHE BOOL "" FORCE)
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+add_subdirectory(external/libchdr EXCLUDE_FROM_ALL)
+
 # ── Launcher ─────────────────────────────────────────────────────────────
 
 # On Android the game is libmain.so, which SDL's SDLActivity loads and whose
@@ -134,7 +139,7 @@ target_sources(OrtaRecomp PRIVATE
     src/sha256.c
 )
 target_include_directories(OrtaRecomp PRIVATE src)
-target_link_libraries(OrtaRecomp PRIVATE SDL3::SDL3-static)
+target_link_libraries(OrtaRecomp PRIVATE SDL3::SDL3-static chdr-static)
 target_compile_definitions(OrtaRecomp PRIVATE PDO_VERSION="${PROJECT_VERSION}")
 if(WIN32)
     enable_language(RC)

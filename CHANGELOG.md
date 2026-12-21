@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **CHD disc images.** Besides `.iso` and `.xiso`, the game files can
+  come from a compressed `.chd` image (made with MAME's `chdman
+  createdvd`), which takes about half the space. The files are extracted
+  as from an ISO, so the game itself is unchanged.
+
+### Changed
+
+- From xboxrecomp v0.17-v0.19 (upstream fixes taken as patches): a lock
+  the game takes with a "try" is now really let go (it could stay held
+  for good); files only read use Windows' disk cache (fewer stalls while
+  streaming); the game's thread priorities now take effect on Windows.
+
 ## v0.1.21 (beta)
 
 ### Changed
