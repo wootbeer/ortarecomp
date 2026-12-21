@@ -111,6 +111,14 @@ virtual addresses in the USA `default.xbe`.
   code the kernel runs itself (file I/O completion APCs, exception
   handlers, DPCs) takes the guest CPU too, and our vblank wait gives it
   up while it sleeps.
+- Thread priorities: the XDK's SetThreadPriority is 0x0022D350
+  (ObReferenceObjectByHandle, then KeSetBasePriorityThread through the
+  thunk at 0x0030C908, 15 and -15 passed as 16 and -16), its
+  GetThreadPriority 0x0022D3A2 (KeQueryBasePriorityThread, 0x0030C914).
+  They reach the host thread since patch 0015's v0.1.22 change; before,
+  none applied. RtlTryEnterCriticalSection (thunk 0x0030C8A4) is called
+  at 0x0003F2B0 (then Leave, on 0x0042C458) and 0x00011780 (try, then
+  enter, on 0x0041A1BC): patch 0047.
 
 ## Episode 1 music (checked against a longplay)
 
