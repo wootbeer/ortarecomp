@@ -10,7 +10,7 @@ History and detail: `docs/archive/state-to-v0.1.md` (to the release) and
 ## How it fits together
 
 - `tools/recomp.py`: the USA `default.xbe` -> `gen/` through xboxrecomp
-  v0.13.1 and patches 0001-0046 (`patches/xboxrecomp/`), with seeds for
+  v0.13.1 and patches 0001-0048 (`patches/xboxrecomp/`), with seeds for
   functions the sweep misses (`tools/pdo_seeds.json`; every failed indirect
   call seen in play is seeded). 42 lifter jumps still go to stubs, all from
   data decoded as code.
@@ -165,6 +165,16 @@ offsets and the nearest game function (`sub_XXXXXXXX`), no symbols needed.
    `put_ps_combiners`, ff.frag `PDO_PS_GEN`), checked equal to the loop
    on lavapipe over random setups; v0.1.20, fine on Adreno and Windows.
    To confirm on Mali.
+11. xboxrecomp upstream (v0.19.0, December): reviewed against our pin.
+   Taken as patches: TryEnter on Enter/Leave's lock (0047, its #379),
+   read-only opens cached (0048, #366), thread priorities reaching the
+   host thread (in 0015, #267; Windows only, POSIX records them). Not
+   taken: flags across calls (#311; Orta's reads of the unset flag are
+   all in duplicate entries or data decoded as code; in pd1 one is live,
+   its C runtime's math helpers, which answer "infinite or NaN" in ZF
+   across a call (0x0020FBF3): only those inputs take the wrong branch),
+   the full rebase
+   (34 of our patches conflict; it also brings its APU and USB in).
 
 ## Testing
 
