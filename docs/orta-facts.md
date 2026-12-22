@@ -407,7 +407,7 @@ sprite layouts. Its file loader (0x0003E640) puts "w_" before the file
 name of every `.spr` it opens while the flag is set (0x0003E590, prefix
 at 0x00310888), so a screen's layout is fixed for the mode it was loaded
 in. At boot (0x0003E9E0, from 0x00011820 through 0x0003EAE0) the game
-copies the files it needs into its Z: cache (0x0003E8D0, "z:\\"): a
+copies the files it needs into its Z: cache (0x0003E8D0, `z:\`): a
 common list (table 0x00359AA0), then by mode `Sprite\pdx_title.spr`,
 `pdx_warning.spr` (4:3) or `w_pdx_title.spr`, `w_pdx_warning.spr` and
 `pdtex_wide_add_01.txb` (widescreen), then `pdtex01.txb`. Readers of the
