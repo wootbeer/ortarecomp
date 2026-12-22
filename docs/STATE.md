@@ -10,7 +10,7 @@ History and detail: `docs/archive/state-to-v0.1.md` (to the release) and
 ## How it fits together
 
 - `tools/recomp.py`: the USA `default.xbe` -> `gen/` through xboxrecomp
-  v0.13.1 and patches 0001-0048 (`patches/xboxrecomp/`), with seeds for
+  v0.13.1 and patches 0001-0049 (`patches/xboxrecomp/`), with seeds for
   functions the sweep misses (`tools/pdo_seeds.json`; every failed indirect
   call seen in play is seeded). 42 lifter jumps still go to stubs, all from
   data decoded as code.
@@ -175,6 +175,10 @@ offsets and the nearest game function (`sub_XXXXXXXX`), no symbols needed.
    across a call (0x0020FBF3): only those inputs take the wrong branch),
    the full rebase
    (34 of our patches conflict; it also brings its APU and USB in).
+   0049 (from Concept of Love): rcpss/rsqrtss as the Pentium III's 12-bit
+   approximations (equal to an Intel CPU on all 2^32 inputs); 111 sites in
+   Orta, 11 in pd1, mostly used unrefined. To watch in play: anything
+   that hangs on a fast reciprocal (normals, culling, particles).
 
 ## Testing
 

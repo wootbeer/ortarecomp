@@ -15,6 +15,9 @@
   the game takes with a "try" is now really let go (it could stay held
   for good); files only read use Windows' disk cache (fewer stalls while
   streaming); the game's thread priorities now take effect on Windows.
+- Fast reciprocals (the SSE `rcp` and `rsqrt` instructions) now give the
+  Xbox CPU's 12-bit approximations instead of exact values, as the game
+  was made with (from Concept of Love).
 
 ## v0.1.21 (beta)
 
