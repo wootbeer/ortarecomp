@@ -150,11 +150,13 @@ static HWND window_of(DWORD pid)
 
 /* Start OrtaRecomp again on `program`: this run's arguments without the ones
  * that chose the program or the launcher, then --boot --program NAME
- * --launch-data FILE. Returns only if it could not. */
+ * --launch-data FILE (none if data_file is NULL). Returns only if it could
+ * not. */
 static void restart_on(pdo_program program, const char *data_file)
 {
     const char *extra[] = { "--boot", "--program", pdo_program_name(program),
                             "--launch-data", data_file };
+    size_t n_extra = data_file ? SDL_arraysize(extra) : 3;
     const char *args[64];
     int n = 0;
 
@@ -170,7 +172,7 @@ static void restart_on(pdo_program program, const char *data_file)
             continue;
         args[n++] = a;
     }
-    for (size_t i = 0; i < SDL_arraysize(extra); i++)
+    for (size_t i = 0; i < n_extra; i++)
         args[n++] = extra[i];
     args[n] = NULL;
 
@@ -287,6 +289,20 @@ static void relaunch_hook(ULONG routine)
             pdo_program_name(pdo_program_active()), pdo_program_name(program), path);
     pdo_settings_save();                /* the window's place and size */
     restart_on(program, file);
+}
+
+/* The options menu's Restart now (overlay.c): the same program from its
+ * start, as the console after a dashboard setting. Used to switch 4:3 and
+ * widescreen, which the game sets up once (src/guest/widescreen.c). The
+ * menu runs on the main thread; the game's thread is still running, and
+ * the process ends (or, on Linux, becomes the new one) from here. */
+void pdo_relaunch_restart(void)
+{
+    if (!saved_argv)
+        return;
+    SDL_Log("launch: restarting %s (the options menu)", pdo_program_name(pdo_program_active()));
+    pdo_settings_save();
+    restart_on(pdo_program_active(), NULL);
 }
 
 void pdo_relaunch_install(int argc, char **argv)

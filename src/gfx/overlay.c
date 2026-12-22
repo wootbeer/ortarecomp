@@ -34,6 +34,7 @@
  * generation. */
 float pdo_widescreen_ratio(void) { return 4.0f / 3.0f; }
 bool pdo_widescreen_needs_restart(void) { return false; }
+void pdo_relaunch_restart(void) { }
 static bool pdo_gfx_lsfg_active(void) { return false; }
 #endif
 #ifdef __ANDROID__
@@ -43,6 +44,7 @@ static bool pdo_gfx_lsfg_active(void) { return false; }
 enum { ITEM_SCALE, ITEM_MSAA, ITEM_ANISO, ITEM_ASPECT, ITEM_HUD, ITEM_FIT, ITEM_BARS, ITEM_MOVIES, ITEM_SOFT, ITEM_VSYNC, ITEM_RATE, ITEM_SHADOWS, ITEM_VOLUME,
        ITEM_FPS, ITEM_BUILDING, ITEM_VSH, ITEM_FVF, ITEM_INTERP, ITEM_LSMODE, ITEM_LSDLL, ITEM_BOX, ITEM_LOGOS, ITEM_LAUNCHER, ITEM_RUMBLE, ITEM_3D, ITEM_HRTF,
        ITEM_TOUCH, ITEM_TOUCH_SIZE, ITEM_TOUCH_ALPHA, ITEM_ABOUT, ITEM_CONTROLS, ITEM_CLOSE, ITEM_QUIT,
+       ITEM_RESTART,      /* under Aspect while 4:3 <-> widescreen waits for a restart */
        /* the launcher's own */
        ITEM_START, ITEM_PICK, ITEM_SLOT, ITEM_GPU, ITEM_GPUDRV, ITEM_FULLSCREEN, ITEM_EXIT,
        /* Picture (present.frag) */
@@ -79,6 +81,9 @@ static const int launcher_main[] = { ITEM_START, ITEM_PICK, ITEM_SLOT, ITEM_GO_D
 static const int display_game[] = { ITEM_SCALE, ITEM_MSAA, ITEM_ANISO, ITEM_ASPECT, ITEM_HUD, ITEM_FIT, ITEM_BARS, ITEM_MOVIES, ITEM_SOFT, ITEM_RATE, ITEM_SHADOWS,
                                     ITEM_PIC_BLOOM,
                                     ITEM_GO_PICTURE, ITEM_GO_STEREO, ITEM_BACK };
+static const int display_game_restart[] = { ITEM_SCALE, ITEM_MSAA, ITEM_ANISO, ITEM_ASPECT, ITEM_RESTART, ITEM_HUD, ITEM_FIT, ITEM_BARS, ITEM_MOVIES, ITEM_SOFT,
+                                            ITEM_RATE, ITEM_SHADOWS, ITEM_PIC_BLOOM,
+                                            ITEM_GO_PICTURE, ITEM_GO_STEREO, ITEM_BACK };
 static const int display_launcher[] = { ITEM_SCALE, ITEM_MSAA, ITEM_ANISO, ITEM_ASPECT, ITEM_HUD, ITEM_FIT, ITEM_BARS, ITEM_MOVIES, ITEM_SOFT,
                                         ITEM_RATE, ITEM_SHADOWS, ITEM_PIC_BLOOM,
                                     ITEM_GO_PICTURE, ITEM_GO_STEREO, ITEM_BACK };
@@ -86,6 +91,9 @@ static const int display_launcher[] = { ITEM_SCALE, ITEM_MSAA, ITEM_ANISO, ITEM_
 static const int display_game[] = { ITEM_SCALE, ITEM_MSAA, ITEM_ANISO, ITEM_ASPECT, ITEM_HUD, ITEM_FIT, ITEM_BARS, ITEM_MOVIES, ITEM_SOFT, ITEM_VSYNC, ITEM_RATE, ITEM_SHADOWS,
                                     ITEM_PIC_BLOOM,
                                     ITEM_GO_PICTURE, ITEM_GO_STEREO, ITEM_BACK };
+static const int display_game_restart[] = { ITEM_SCALE, ITEM_MSAA, ITEM_ANISO, ITEM_ASPECT, ITEM_RESTART, ITEM_HUD, ITEM_FIT, ITEM_BARS, ITEM_MOVIES, ITEM_SOFT,
+                                            ITEM_VSYNC, ITEM_RATE, ITEM_SHADOWS, ITEM_PIC_BLOOM,
+                                            ITEM_GO_PICTURE, ITEM_GO_STEREO, ITEM_BACK };
 static const int display_launcher[] = { ITEM_SCALE, ITEM_MSAA, ITEM_ANISO, ITEM_ASPECT, ITEM_HUD, ITEM_FIT, ITEM_BARS, ITEM_MOVIES, ITEM_FULLSCREEN, ITEM_SOFT,
                                         ITEM_VSYNC, ITEM_RATE, ITEM_SHADOWS, ITEM_PIC_BLOOM,
                                     ITEM_GO_PICTURE, ITEM_GO_STEREO, ITEM_BACK };
@@ -119,7 +127,13 @@ static const int *page_items(int *n)
 {
 #define PAGE_OF(a) (*n = (int)SDL_arraysize(a), a)
     switch (page) {
-    case PAGE_DISPLAY:  return launcher ? PAGE_OF(display_launcher) : PAGE_OF(display_game);
+    case PAGE_DISPLAY:
+        if (launcher)
+            return PAGE_OF(display_launcher);
+        /* Restart now shows only while the aspect waits for one (4:3 and
+         * widescreen: the game sets that up once). Under Aspect, so the
+         * selection, which is on Aspect when it appears or goes, stays. */
+        return pdo_widescreen_needs_restart() ? PAGE_OF(display_game_restart) : PAGE_OF(display_game);
     case PAGE_PICTURE:  return PAGE_OF(picture_items);
     case PAGE_STEREO:   return PAGE_OF(stereo_items);
     case PAGE_SOUND:    return PAGE_OF(sound_items);
@@ -193,6 +207,7 @@ void pdo_launcher_end(void)
 
 static bool quit_armed;
 static void ask_quit(void);
+static void ask_restart(void);
 
 static void set_open(bool on)
 {
@@ -454,6 +469,7 @@ static void change(int dir)
     case ITEM_CONTROLS: if (dir > 0) { controls = true; selected = 0; } break;
     case ITEM_CLOSE:  if (dir > 0) set_open(false); break;
     case ITEM_QUIT:   if (dir > 0) ask_quit(); break;
+    case ITEM_RESTART: if (dir > 0) ask_restart(); break;
     case ITEM_PIC_LOOK:     s->picture_crt = !s->picture_crt; break;
     case ITEM_PIC_BLOOM:    s->bloom = SDL_clamp(s->bloom + dir, 0, 2); break;
     case ITEM_STEREO:       s->stereo = (s->stereo + PDO_STEREO_COUNT + dir) % PDO_STEREO_COUNT; break;
@@ -508,6 +524,20 @@ static void ask_quit(void)
     SDL_zero(ev);
     ev.type = SDL_EVENT_QUIT;
     SDL_PushEvent(&ev);
+}
+
+/* Restart now asks twice too (quit_armed, which a move clears): the
+ * session starts again from the game's start. */
+static void ask_restart(void)
+{
+    if (!quit_armed) {
+        quit_armed = true;
+        dirty = true;
+        return;
+    }
+    quit_armed = false;
+    pdo_relaunch_restart();         /* returns only if it could not */
+    dirty = true;
 }
 
 static void move(int dir)
@@ -605,7 +635,7 @@ static bool capture_event(const SDL_Event *ev)
 
 static bool is_link(int item)
 {
-    return item == ITEM_START || item == ITEM_EXIT || item == ITEM_CLOSE || item == ITEM_QUIT || item == ITEM_BACK ||
+    return item == ITEM_START || item == ITEM_EXIT || item == ITEM_CLOSE || item == ITEM_QUIT || item == ITEM_RESTART || item == ITEM_BACK ||
            item == ITEM_LSDLL || item == ITEM_GPUDRV || item == ITEM_ABOUT ||
            item == ITEM_PIC_RESET || item == ITEM_PICK || item == ITEM_GPU || item == ITEM_CONTROLS ||
            (item >= ITEM_GO_DISPLAY && item <= ITEM_GO_STEREO);
@@ -1137,6 +1167,7 @@ static const char *label_of(int item)
     case ITEM_EXIT:   return "Exit";
     case ITEM_CLOSE:  return "Close";
     case ITEM_QUIT:   return quit_armed ? "Quit? Press again" : "Quit game";
+    case ITEM_RESTART: return quit_armed ? "Restart? Press again" : "Restart now";
     case ITEM_BACK:   return "Back";
     case ITEM_CONTROLS:    return "Controls";
     case ITEM_GO_DISPLAY:  return "Display";
@@ -1165,7 +1196,7 @@ static const char *help_of(int item)
     case ITEM_MSAA:   return "Smoother edges. MSAA is best.";
     case ITEM_ANISO:  return "Anisotropic: sharper far away.";
     case ITEM_ASPECT:
-        return pdo_widescreen_needs_restart() ? "Restart to switch 4:3/wide." : "Wider shows more to the sides.";
+        return pdo_widescreen_needs_restart() ? "Restart now (below) applies it." : "Wider shows more to the sides.";
     case ITEM_FIT:    return "Bars, stretched or zoomed.";
     case ITEM_HUD:    return "21:9: HUD centered or at edges.";
     case ITEM_BARS:   return "Zoom 7% past the game's top and bottom bars.";
@@ -1249,6 +1280,7 @@ static const char *help_of(int item)
     case ITEM_EXIT:   return "Quit.";
     case ITEM_CLOSE:  return "Back to the game.";
     case ITEM_QUIT:   return "Unsaved progress is lost.";
+    case ITEM_RESTART: return "Applies 4:3/wide. Unsaved progress is lost.";
     case ITEM_BACK:   return "Back to the main list.";
     case ITEM_CONTROLS:    return "Keys, pad and mouse.";
     case ITEM_GO_DISPLAY:  return "Resolution, aspect, window.";

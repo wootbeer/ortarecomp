@@ -9,6 +9,11 @@
   createdvd`), which takes about half the space. The files are extracted
   as from an ISO, so the game itself is unchanged.
 
+- **Restart now** (Display, under Aspect): switching between 4:3 and
+  widescreen still takes a restart, as the game sets that up once at
+  start (it has separate widescreen layouts for its screens). The menu
+  now offers it and starts the game again itself, settings kept.
+
 ### Changed
 
 - From xboxrecomp v0.17-v0.19 (upstream fixes taken as patches): a lock
