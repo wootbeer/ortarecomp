@@ -402,6 +402,18 @@ is 0,12 512x360 of the 384-line target).
 Handing the display object a new value mid-game (from Swap) switches the
 view at once; query 15's answer is read once, so 4:3 and widescreen do not
 switch until the next start.
+Widescreen is more than the flag: the game has widescreen versions of its
+sprite layouts. Its file loader (0x0003E640) puts "w_" before the file
+name of every `.spr` it opens while the flag is set (0x0003E590, prefix
+at 0x00310888), so a screen's layout is fixed for the mode it was loaded
+in. At boot (0x0003E9E0, from 0x00011820 through 0x0003EAE0) the game
+copies the files it needs into its Z: cache (0x0003E8D0, "z:\\"): a
+common list (table 0x00359AA0), then by mode `Sprite\pdx_title.spr`,
+`pdx_warning.spr` (4:3) or `w_pdx_title.spr`, `w_pdx_warning.spr` and
+`pdtex_wide_add_01.txb` (widescreen), then `pdtex01.txb`. Readers of the
+flag at 0x00342754 (21 functions) mostly test it where they draw; some
+keep what they chose, e.g. 0x000B2BE0 stores an x position (-60 or 32)
+in the object it sets up.
 
 Real-time cutscenes are letterboxed by two black bars, 66 lines at the top
 and 74 at the bottom of 480 (episode 1's opening), drawn as one untextured
