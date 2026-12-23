@@ -27,6 +27,9 @@
   the game takes with a "try" is now really let go (it could stay held
   for good); files only read use Windows' disk cache (fewer stalls while
   streaming); the game's thread priorities now take effect on Windows.
+- 3D sound: the listener and all the sounds now move together once a
+  frame, as on the Xbox. They were moved one after another, so sound could
+  be mixed for a moment with some moved and some not.
 - Fast reciprocals (the SSE `rcp` and `rsqrt` instructions) now give the
   Xbox CPU's 12-bit approximations instead of exact values, as the game
   was made with (from Concept of Love).

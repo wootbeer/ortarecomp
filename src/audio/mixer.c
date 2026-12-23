@@ -1383,6 +1383,16 @@ void pdo_mixer_reverb_image(const uint32_t *state)
     SDL_UnlockMutex(lock);
 }
 
+void pdo_mixer_lock(void)
+{
+    SDL_LockMutex(lock);
+}
+
+void pdo_mixer_unlock(void)
+{
+    SDL_UnlockMutex(lock);
+}
+
 void pdo_mixer_set_i3dl2(const pdo_i3dl2 *env, const uint32_t *conv)
 {
     SDL_LockMutex(lock);

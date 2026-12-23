@@ -81,6 +81,7 @@ static struct {
     float vel[3], distance_factor, doppler;   /* Doppler only; factors 1 by default */
     int32_t i3dl2_direct, i3dl2_room;         /* SetI3DL2Source's lDirect, lRoom */
     uint32_t mode;
+    bool dirty;             /* changed since its last update (deferred) */
 } src3d[MAX_3D];
 
 static int trace_on(void)
@@ -281,14 +282,12 @@ void sub_002C12DA(void)
     g_esp += 4;
 }
 
-/* DirectSoundDoWork(): the mixer runs on its own thread. */
+/* DirectSoundDoWork(): the mixer runs on its own thread, and it commits no
+ * deferred settings (0x002C15A8 only runs what is queued). */
 void sub_002C26A5(void)
 {
     g_esp += 4;
 }
-
-/* IDirectSound_CommitDeferredSettings(pDS) */
-void sub_002C379E(void) { RETURN(4, DS_OK); }
 
 /* ── DSP effects image ─────────────────────────────────────────────────
  * The title loads a DSP program (reverb and the like) and then reads and
@@ -410,7 +409,7 @@ void sub_002C2494(void)
  * stereo 3D buffers are panned), on 5.1 shared between the front and back
  * speaker pairs as DirectSound does. With 3D sound off: an equal-power pan,
  * on Headphones a model head, on 5.1 a pan around the four corners. No cones
- * (Orta sets cones of 360 degrees). Doppler as DirectSound has it (below). Deferred settings apply at once. Positions
+ * (Orta sets cones of 360 degrees). Doppler as DirectSound has it (below). Positions
  * are in the world, the listener moving with the player; enemy gunfire is
  * played at the shooter, within the minimum distance of the player, so at
  * full volume. */
@@ -653,11 +652,65 @@ static void apply_3d(int id)
     pdo_voice_set_3d(id, g * l, g * r);
 }
 
-static void apply_3d_all(void)
+/* Deferred 3D settings, as DirectSound has them. Every setter stores its
+ * value and marks what it touches; dwApply's bit 0 (DS3D_DEFERRED) only
+ * leaves out the update that would follow. CommitDeferredSettings
+ * (0x002C26E9) then updates every buffer in one go, each if it or the
+ * listener changed (0x002C17CB); so does the listener's own setter when not
+ * deferred, while a buffer's updates that buffer. The other update is a
+ * voice's start (0x002C82DF): a buffer played before the commit starts from
+ * the values stored so far. DirectSoundDoWork commits nothing.
+ * Orta defers every one, and commits once a frame after all its sounds:
+ * applied one by one, the mixer could run between the listener's move and
+ * a sound's, and play that block with the two a frame apart. */
+static bool listener_dirty;
+static struct {
+    bool set, has_conv;
+    pdo_i3dl2 env;
+    uint32_t conv[PDO_XREVERB_CONV_WORDS];
+} i3dl2_pending;
+
+static void update_3d(int id)
 {
+    apply_3d(id);
+    src3d[id].dirty = false;
+}
+
+static void commit_3d(void)
+{
+    pdo_mixer_lock();
+    if (i3dl2_pending.set)
+        pdo_mixer_set_i3dl2(&i3dl2_pending.env, i3dl2_pending.has_conv ? i3dl2_pending.conv : NULL);
+    i3dl2_pending.set = false;
     for (int id = 1; id < MAX_3D; id++)
-        if (src3d[id].used)
-            apply_3d(id);
+        if (src3d[id].used && (listener_dirty || src3d[id].dirty))
+            update_3d(id);
+    listener_dirty = false;
+    pdo_mixer_unlock();
+}
+
+static void listener_changed(uint32_t apply)
+{
+    listener_dirty = true;
+    if (!(apply & 1))
+        commit_3d();
+}
+
+static void source_changed(int id, uint32_t apply)
+{
+    src3d[id].dirty = true;
+    if (!(apply & 1)) {
+        pdo_mixer_lock();
+        update_3d(id);
+        pdo_mixer_unlock();
+    }
+}
+
+/* IDirectSound_CommitDeferredSettings(pDS) */
+void sub_002C379E(void)
+{
+    commit_3d();
+    RETURN(4, DS_OK);
 }
 
 /* IDirectSound_SetAllParameters(pDS, pds3dl, dwApply). DS3DLISTENER:
@@ -679,7 +732,7 @@ void sub_002C43BD(void)
         listener.doppler = fget(l + 60);
         TRACE("listener pos %g %g %g front %g %g %g rolloff %g", listener.pos[0], listener.pos[1],
               listener.pos[2], listener.front[0], listener.front[1], listener.front[2], listener.rolloff);
-        apply_3d_all();
+        listener_changed(ARG(2));
     }
     RETURN(12, DS_OK);
 }
@@ -687,14 +740,14 @@ void sub_002C43BD(void)
 void sub_002C43DD(void)
 {
     listener.distance_factor = fval(ARG(1));
-    apply_3d_all();
+    listener_changed(ARG(2));
     RETURN(12, DS_OK);
 }
 /* IDirectSound_SetDopplerFactor(pDS, f, apply) */
 void sub_002C4401(void)
 {
     listener.doppler = fval(ARG(1));
-    apply_3d_all();
+    listener_changed(ARG(2));
     RETURN(12, DS_OK);
 }
 
@@ -705,7 +758,7 @@ void sub_002C4425(void)
         listener.front[k] = fval(ARG(1 + k));
         listener.top[k] = fval(ARG(4 + k));
     }
-    apply_3d_all();
+    listener_changed(ARG(7));
     RETURN(32, DS_OK);
 }
 
@@ -715,7 +768,7 @@ void sub_002C446F(void)
     for (int k = 0; k < 3; k++)
         listener.pos[k] = fval(ARG(1 + k));
     TRACE("listener SetPosition %g %g %g", listener.pos[0], listener.pos[1], listener.pos[2]);
-    apply_3d_all();
+    listener_changed(ARG(4));
     RETURN(20, DS_OK);
 }
 
@@ -723,7 +776,7 @@ void sub_002C446F(void)
 void sub_002C44A4(void)
 {
     listener.rolloff = fval(ARG(1));
-    apply_3d_all();
+    listener_changed(ARG(2));
     RETURN(12, DS_OK);
 }
 /* IDirectSound_SetVelocity(pDS, x, y, z, apply) */
@@ -731,7 +784,7 @@ void sub_002C44C8(void)
 {
     for (int k = 0; k < 3; k++)
         listener.vel[k] = fval(ARG(1 + k));
-    apply_3d_all();
+    listener_changed(ARG(4));
     RETURN(20, DS_OK);
 }
 /* A guest __thiscall function with no arguments. */
@@ -799,7 +852,13 @@ void sub_002C44FD(void)
         static uint8_t last[48];
         uint8_t now[48];
 
-        pdo_mixer_set_i3dl2(&env, ok ? conv : NULL);
+        i3dl2_pending.set = true;
+        i3dl2_pending.env = env;
+        i3dl2_pending.has_conv = ok;
+        if (ok)
+            memcpy(i3dl2_pending.conv, conv, sizeof conv);
+        if (!(ARG(2) & 1))
+            commit_3d();
         /* Each new environment, once: what the game asked for and the
          * reverb's six output gains DirectSound's conversion gave
          * (words 0x63-0x68). */
@@ -1033,14 +1092,19 @@ void sub_002C12A9(void)
     RETURN(20, DS_OK);
 }
 
+static int src_of(uint32_t buf);
+
 /* IDirectSoundBuffer_Play(pBuf, reserved1, reserved2, flags) */
 void sub_002C2582(void)
 {
     int id = voice_of(ARG(0));
+    bool looping = false;
     if (!id)
         RETURN(16, DSERR_INVALIDCALL);
     if (ARG(3) & 2)             /* DSBPLAY_FROMSTART */
         pdo_voice_set_position(id, 0);
+    if (src_of(ARG(0)) && !pdo_voice_playing(id, &looping))
+        update_3d(id);          /* it starts from what is stored, committed or not */
     pdo_voice_play(id, (ARG(3) & 1) != 0);
     TRACE("Play 0x%08x flags 0x%x", ARG(0), ARG(3));
     RETURN(16, DS_OK);
@@ -1161,6 +1225,13 @@ static int src_of(uint32_t buf)
     return id > 0 && id < MAX_3D && src3d[id].used ? id : 0;
 }
 
+/* Cones are not played: said once if a sound has one (not all round). */
+static void note_cone(uint32_t inside, uint32_t outside)
+{
+    if (inside < 360 || outside < 360)
+        note_once("sound cones");
+}
+
 /* IDirectSoundBuffer_SetAllParameters(pBuf, pds3db, apply). DS3DBUFFER:
  * dwSize, vPosition, vVelocity, dwInsideConeAngle, dwOutsideConeAngle,
  * vConeOrientation, lConeOutsideVolume, flMinDistance, flMaxDistance,
@@ -1178,6 +1249,7 @@ void sub_002C37D2(void)
         for (int k = 0; k < 3; k++)
             src3d[id].vel[k] = fget(p + 16 + 4 * k);
         src3d[id].mode = MEM32(p + 60);
+        note_cone(MEM32(p + 28), MEM32(p + 32));
         src3d[id].distance_factor = fget(p + 64);
         src3d[id].doppler = fget(p + 72);
         float ro = fget(p + 68);
@@ -1186,11 +1258,15 @@ void sub_002C37D2(void)
         TRACE("3D 0x%08x pos %g %g %g dist %g-%g mode %u rolloff %g", ARG(0), src3d[id].pos[0],
               src3d[id].pos[1], src3d[id].pos[2], src3d[id].min_dist, src3d[id].max_dist, src3d[id].mode,
               src3d[id].rolloff);
-        apply_3d(id);
+        source_changed(id, ARG(2));
     }
     RETURN(12, DS_OK);
 }
-void sub_002C37F2(void) { RETURN(16, DS_OK); }  /* SetConeAngles */
+void sub_002C37F2(void)                         /* SetConeAngles */
+{
+    note_cone(ARG(1), ARG(2));
+    RETURN(16, DS_OK);
+}
 void sub_002C3816(void) { RETURN(20, DS_OK); }  /* SetConeOrientation */
 void sub_002C384B(void) { RETURN(12, DS_OK); }  /* SetConeOutsideVolume */
 
@@ -1198,7 +1274,7 @@ void sub_002C384B(void) { RETURN(12, DS_OK); }  /* SetConeOutsideVolume */
 void sub_002C386B(void)
 {
     int id = src_of(ARG(0));
-    if (id) { src3d[id].max_dist = fval(ARG(1)); apply_3d(id); }
+    if (id) { src3d[id].max_dist = fval(ARG(1)); source_changed(id, ARG(2)); }
     RETURN(12, DS_OK);
 }
 
@@ -1206,7 +1282,7 @@ void sub_002C386B(void)
 void sub_002C388F(void)
 {
     int id = src_of(ARG(0));
-    if (id) { src3d[id].min_dist = fval(ARG(1)); apply_3d(id); }
+    if (id) { src3d[id].min_dist = fval(ARG(1)); source_changed(id, ARG(2)); }
     RETURN(12, DS_OK);
 }
 
@@ -1214,7 +1290,7 @@ void sub_002C388F(void)
 void sub_002C38B3(void)
 {
     int id = src_of(ARG(0));
-    if (id) { src3d[id].mode = ARG(1); apply_3d(id); }
+    if (id) { src3d[id].mode = ARG(1); source_changed(id, ARG(2)); }
     RETURN(12, DS_OK);
 }
 
@@ -1227,7 +1303,7 @@ void sub_002C38D3(void)
             src3d[id].pos[k] = fval(ARG(1 + k));
         TRACE("3D 0x%08x SetPosition %g %g %g apply %u", ARG(0), src3d[id].pos[0], src3d[id].pos[1],
               src3d[id].pos[2], ARG(4));
-        apply_3d(id);
+        source_changed(id, ARG(4));
     }
     RETURN(20, DS_OK);
 }
@@ -1238,7 +1314,7 @@ void sub_002C3908(void)
     if (id) {
         for (int k = 0; k < 3; k++)
             src3d[id].vel[k] = fval(ARG(1 + k));
-        apply_3d(id);
+        source_changed(id, ARG(4));
     }
     RETURN(20, DS_OK);
 }
@@ -1246,14 +1322,14 @@ void sub_002C3908(void)
 void sub_002C393D(void)
 {
     int id = src_of(ARG(0));
-    if (id) { src3d[id].distance_factor = fval(ARG(1)); apply_3d(id); }
+    if (id) { src3d[id].distance_factor = fval(ARG(1)); source_changed(id, ARG(2)); }
     RETURN(12, DS_OK);
 }
 /* IDirectSoundBuffer_SetDopplerFactor(pBuf, f, apply) */
 void sub_002C3961(void)
 {
     int id = src_of(ARG(0));
-    if (id) { src3d[id].doppler = fval(ARG(1)); apply_3d(id); }
+    if (id) { src3d[id].doppler = fval(ARG(1)); source_changed(id, ARG(2)); }
     RETURN(12, DS_OK);
 }
 /* IDirectSoundBuffer_SetRolloffFactor(pBuf, f, apply): the buffer's own
@@ -1267,7 +1343,7 @@ void sub_002C3985(void)
         if (ro >= 0.0f && ro != src3d[id].rolloff) {
             TRACE("3D 0x%08x SetRolloffFactor %g", ARG(0), ro);
             src3d[id].rolloff = ro;
-            apply_3d(id);
+            source_changed(id, ARG(2));
         }
     }
     RETURN(12, DS_OK);
@@ -1316,7 +1392,7 @@ void sub_002C39A9(void)
     if (ARG(1) && id) {
         src3d[id].i3dl2_direct = (int32_t)MEM32(ARG(1));
         src3d[id].i3dl2_room = (int32_t)MEM32(ARG(1) + 8);
-        apply_3d(id);
+        source_changed(id, ARG(2));
     } else if (ARG(1))
         log_2d_i3dl2("buffer");
     RETURN(12, DS_OK);

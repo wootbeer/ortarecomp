@@ -267,9 +267,14 @@ virtual addresses in the USA `default.xbe`.
   GetCurrentPosition every frame and stops it when the position wraps, so
   every copy plays exactly one pass (51-58 frames for the 0.97 s sample)
   and is then released. This is the game's own logic, so the Xbox starts
-  as many copies. Every 3D SetPosition is DS3D_DEFERRED (apply 1);
-  CommitDeferredSettings is called from three places (returning to
-  0x0021E5B6, 0x002290F4 and 0x0022A922).
+  as many copies.
+- Deferred 3D settings: every 3D setter Orta calls, listener's and
+  buffers', passes DS3D_DEFERRED (1): it stores the value and marks it
+  (listener +0xA4, buffer's 3D state +0x78), no more. Applied by
+  CommitDeferredSettings (0x002C26E9: every buffer, through 0x002C17CB),
+  called by the sound layer's frame once all its sounds are updated
+  (0x0021E5B1; also 0x002290EF, 0x0022A91D), and for one voice when it
+  starts (0x002C82DF). DirectSoundDoWork (0x002C15A8) applies none.
 - Effects image: `dsstdfx.bin` on the disc (30,720 bytes, the XDK's
   standard image, loaded each stage), scrambled as GunValkyrie's is
   (`tools/dsp_image.py` finds the key routine in Orta's XBE, one match).
