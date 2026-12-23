@@ -108,6 +108,10 @@ float pdo_widescreen_ratio(void);
 /* The aspect setting asks for 4:3 in a widescreen game or the other way:
  * that takes a restart (16:9 and 21:9 switch at the next frame). */
 bool pdo_widescreen_needs_restart(void);
+/* Starts the running program again from its start, settings saved (the
+ * options menu's Restart now): src/guest/relaunch.c. Returns only if it
+ * could not. */
+void pdo_relaunch_restart(void);
 /* Game thread, once a frame: applies a change between 16:9 and 21:9. */
 void pdo_widescreen_frame(void);
 /* Logs Orta's difficulty when it changes (src/guest/difficulty.c). */
@@ -124,6 +128,9 @@ bool pdo_settings_save(void);
 bool pdo_settings_set(const pdo_config *cfg, const char *name, const char *value);
 /* Whether pdo_settings_set takes name (before the settings are loaded). */
 bool pdo_settings_known(const char *name);
+/* A setting the command line gave has been changed since (in the menu): a
+ * restart must not pass that argument on, it would undo the change. */
+bool pdo_settings_arg_changed(const char *name);
 /* The settings into the log, when they differ from the last time. */
 void pdo_settings_log(void);
 

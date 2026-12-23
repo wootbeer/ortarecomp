@@ -127,6 +127,10 @@ void pdo_voice_set_i3dl2(int id, int32_t direct, int32_t room);
  * checked with pdo_xreverb_image_ok: from then on the Xbox's reverb and the
  * image's chain run in place of our own reverb. */
 void pdo_mixer_reverb_image(const uint32_t *state);
+/* Hold the mixer between blocks, to change several things at once: every
+ * call below may be made inside (the lock nests). */
+void pdo_mixer_lock(void);
+void pdo_mixer_unlock(void);
 /* The listener's environment (SetI3DL2Listener) and the reverb's words
  * DirectSound's conversion gave for it (NULL: none). */
 void pdo_mixer_set_i3dl2(const pdo_i3dl2 *env, const uint32_t *conv);

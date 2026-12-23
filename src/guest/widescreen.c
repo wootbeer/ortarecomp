@@ -16,7 +16,9 @@
  * way: as much is seen up and down, less to the sides, and the HUD's
  * pieces are widened back, each about the edge it is near. 16:10, 16:9 and
  * 21:9 switch at the next frame; 4:3 and widescreen only at the next
- * start, as the game sets that up once.
+ * start, as the game sets that up once (and loads the widescreen versions
+ * of its sprite layouts as it loads each screen, docs/orta-facts.md): the
+ * options menu then offers Restart now (overlay.c, relaunch.c).
  */
 
 #include <SDL3/SDL.h>

@@ -155,8 +155,10 @@ void pdo_gfx_set_draw_source(const void *src);
  * buffer (pixels). If nothing else is drawn but fades and screen-space
  * words (subtitles, laid over the picture's bottom), the window shows
  * the picture alone, at its own shape, as the Movies setting says -- not the
- * letterboxed frame, which in the game's 16:9 mode came out stretched. */
-void pdo_gfx_mark_movie(float x0, float y0, float x1, float y1);
+ * letterboxed frame, which in the game's 16:9 mode came out stretched.
+ * layered (pd1): the next draw is the picture, one of a stack of
+ * full-screen layers; its words are in the layers, below the picture. */
+void pdo_gfx_mark_movie(float x0, float y0, float x1, float y1, bool layered);
 
 /* D3DCLEAR_* flags: TARGET 0xF0, ZBUFFER 0x01, STENCIL 0x02. color is a
  * D3DCOLOR (ARGB). */

@@ -556,12 +556,17 @@ def main():
 
     apply_patches()
 
+    src = os.path.abspath(args.input)
+    if src.lower().endswith(".chd"):
+        fail("a .chd cannot be read here (the game itself can import one); make "
+             "an .iso with chdman extractdvd, or pass the program's .xbe from the "
+             "imported game files")
+
     work = os.path.abspath(args.work)
     gen = os.path.abspath(args.gen)
     shutil.rmtree(work, ignore_errors=True)
     os.makedirs(work)
 
-    src = os.path.abspath(args.input)
     if src.lower().endswith((".iso", ".xiso")):
         src = extract_xbe_from_iso(src, work)
     xbe = os.path.join(work, PROGRAM["xbe"])

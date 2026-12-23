@@ -1,5 +1,50 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **CHD disc images.** Besides `.iso` and `.xiso`, the game files can
+  come from a compressed `.chd` image (made with MAME's `chdman
+  createdvd`), which takes about half the space. The files are extracted
+  as from an ISO, so the game itself is unchanged.
+
+- **Restart now** (Display, under Aspect): switching between 4:3 and
+  widescreen still takes a restart, as the game sets that up once at
+  start (it has separate widescreen layouts for its screens). The menu
+  now offers it and starts the game again itself, settings kept.
+
+- **Movies** (Display: No bars, Stretch, Zoom) works in the original Panzer
+  Dragoon too.
+
+### Changed
+
+- Movies are filtered smoothly (bilinear) when Resolution is above 1x,
+  instead of showing each of their pixels as a hard square, and are no
+  longer drawn half a pixel up and to the left. (The original Panzer
+  Dragoon filters its own movies.)
+- From xboxrecomp v0.17-v0.19 (upstream fixes taken as patches): a lock
+  the game takes with a "try" is now really let go (it could stay held
+  for good); files only read use Windows' disk cache (fewer stalls while
+  streaming); the game's thread priorities now take effect on Windows.
+- 3D sound: the listener and all the sounds now move together once a
+  frame, as on the Xbox. They were moved one after another, so sound could
+  be mixed for a moment with some moved and some not.
+- Fast reciprocals (the SSE `rcp` and `rsqrt` instructions) now give the
+  Xbox CPU's 12-bit approximations instead of exact values, as the game
+  was made with (from Concept of Love).
+
+### Fixed
+
+- A setting given on the command line and then changed in the menu went
+  back to the command line's when the game started the original Panzer
+  Dragoon, or returned from it.
+- The original Panzer Dragoon's whole picture was slightly blurred: it was
+  drawn half a pixel off, so each pixel was a mix of four. It is now as
+  sharp as the game's own.
+- With Movies on No bars, in a window taller than the film (4:3, 16:10, the
+  Steam Deck), subtitles showed twice: over the film and in the bar below.
+
 ## v0.1.21 (beta)
 
 ### Changed

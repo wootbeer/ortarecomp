@@ -111,6 +111,14 @@ virtual addresses in the USA `default.xbe`.
   code the kernel runs itself (file I/O completion APCs, exception
   handlers, DPCs) takes the guest CPU too, and our vblank wait gives it
   up while it sleeps.
+- Thread priorities: the XDK's SetThreadPriority is 0x0022D350
+  (ObReferenceObjectByHandle, then KeSetBasePriorityThread through the
+  thunk at 0x0030C908, 15 and -15 passed as 16 and -16), its
+  GetThreadPriority 0x0022D3A2 (KeQueryBasePriorityThread, 0x0030C914).
+  They reach the host thread since patch 0015's v0.1.22 change; before,
+  none applied. RtlTryEnterCriticalSection (thunk 0x0030C8A4) is called
+  at 0x0003F2B0 (then Leave, on 0x0042C458) and 0x00011780 (try, then
+  enter, on 0x0041A1BC): patch 0047.
 
 ## Episode 1 music (checked against a longplay)
 
@@ -259,9 +267,14 @@ virtual addresses in the USA `default.xbe`.
   GetCurrentPosition every frame and stops it when the position wraps, so
   every copy plays exactly one pass (51-58 frames for the 0.97 s sample)
   and is then released. This is the game's own logic, so the Xbox starts
-  as many copies. Every 3D SetPosition is DS3D_DEFERRED (apply 1);
-  CommitDeferredSettings is called from three places (returning to
-  0x0021E5B6, 0x002290F4 and 0x0022A922).
+  as many copies.
+- Deferred 3D settings: every 3D setter Orta calls, listener's and
+  buffers', passes DS3D_DEFERRED (1): it stores the value and marks it
+  (listener +0xA4, buffer's 3D state +0x78), no more. Applied by
+  CommitDeferredSettings (0x002C26E9: every buffer, through 0x002C17CB),
+  called by the sound layer's frame once all its sounds are updated
+  (0x0021E5B1; also 0x002290EF, 0x0022A91D), and for one voice when it
+  starts (0x002C82DF). DirectSoundDoWork (0x002C15A8) applies none.
 - Effects image: `dsstdfx.bin` on the disc (30,720 bytes, the XDK's
   standard image, loaded each stage), scrambled as GunValkyrie's is
   (`tools/dsp_image.py` finds the key routine in Orta's XBE, one match).
@@ -358,6 +371,10 @@ virtual addresses in the USA `default.xbe`.
   quad (0x0006A0A8). We show the picture's rectangle alone, its size from
   the .sfd's sequence header and placed through the quad's texture
   coordinates, when nothing but a fade is drawn over it.
+- The player (0x000688F0) sets point sampling for the picture (display
+  object method +0x158, 0x0027CCC0: mode 0 point, others linear) and its
+  quad (built by 0x00068270) has half a pixel taken off each corner. We
+  draw it bilinear and half a pixel back (`smooth_movie`).
 - 5.1 soundtracks (opening_bs, ins1_bs, ins2_bs .aix): CRI routes one
   stereo buffer per stream (front to mixbin 0, back to 4, centre/LFE to 2)
   as the movie starts. Nothing marks the movie's end, and in play with 5.1
@@ -394,6 +411,18 @@ is 0,12 512x360 of the 384-line target).
 Handing the display object a new value mid-game (from Swap) switches the
 view at once; query 15's answer is read once, so 4:3 and widescreen do not
 switch until the next start.
+Widescreen is more than the flag: the game has widescreen versions of its
+sprite layouts. Its file loader (0x0003E640) puts "w_" before the file
+name of every `.spr` it opens while the flag is set (0x0003E590, prefix
+at 0x00310888), so a screen's layout is fixed for the mode it was loaded
+in. At boot (0x0003E9E0, from 0x00011820 through 0x0003EAE0) the game
+copies the files it needs into its Z: cache (0x0003E8D0, `z:\`): a
+common list (table 0x00359AA0), then by mode `Sprite\pdx_title.spr`,
+`pdx_warning.spr` (4:3) or `w_pdx_title.spr`, `w_pdx_warning.spr` and
+`pdtex_wide_add_01.txb` (widescreen), then `pdtex01.txb`. Readers of the
+flag at 0x00342754 (21 functions) mostly test it where they draw; some
+keep what they chose, e.g. 0x000B2BE0 stores an x position (-60 or 32)
+in the object it sets up.
 
 Real-time cutscenes are letterboxed by two black bars, 66 lines at the top
 and 74 at the bottom of 480 (episode 1's opening), drawn as one untextured
@@ -581,6 +610,29 @@ name, e.g. ALL_OP.SFD); every 2D quad, movie picture included, is drawn by
 one list renderer (0x001B6AE0, from the main loop 0x00121B10) through
 0x001A8500. It loads TNRoman.bin, pad_alert.bmp, wave_00.cmp and
 NARATION.CGZ first, then OPENING.CGZ before the opening movie.
+
+pd1's movies: 0x00124DDE decodes each picture into texture 2 (640x480,
+32-bit, object at *0x0096D4B0) and keeps its size at 0x0096D628/0x0096D62C;
+0x0096D4C8 is 1 while a movie is open. The frame's composition (0x00123553)
+then draws it over layer 0 as the quad at 0x007C5BC0: x 51..589, y
+116.5..363.5, texels 0.5 to the size + 0.5 (512 x 288 by default), blending
+off. Its filter is mode 1 (method +0x158, 0x001ABDC0: bilinear, both ways),
+which pd1 sets for everything it composes. Over the movie go layer 2
+(0x007C5AC0, rows 960..1440 of the texture, if [0x008ECD08]), two fades,
+layer 1 (0x007C5B20, rows 480..960, if [0x008ECD0C]) and more fades.
+
+pd1's screen quads put texel n + 0.5 at x = n: they count on the Xbox's
+pixel centres being at whole numbers. Ours are at n + 0.5, so `src/pd1/movie.c`
+takes half a pixel off their texture coordinates (without it one-pixel
+stripes drew as flat grey at 1x). The two-corner quad writer (0x001B6760)
+gets the top right vertex's v from the second corner's specular colour (0),
+not from the first corner's 0.5: a half-texel slant the console has too,
+kept. The quads whose rows don't start at 0 use the four-corner writer
+(0x001B66E0).
+
+pd1's thread priorities are all
+CRI's (13 calls of SetThreadPriority, 0x001A7196), and it never calls
+RtlTryEnterCriticalSection.
 
 pd1's input: 0x001C39B0 reads XInput and fills a DirectInput style joystick
 state (lX = left stick x, lY = -y, ...), as the PC version it was ported

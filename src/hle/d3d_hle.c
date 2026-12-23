@@ -1398,10 +1398,44 @@ static void mark_movie(uint32_t fvf, uint32_t base, uint32_t stride, uint32_t fi
          * 0..w, 0..h */
         float sx = (x1 - x0) / (u1 - u0), sy = (y1 - y0) / (v1 - v0);
         float px0 = x0 + (0.0f - u0) * sx, py0 = y0 + (0.0f - v0) * sy;
-        pdo_gfx_mark_movie(px0, py0, px0 + (float)movie_w * sx, py0 + (float)movie_h * sy);
+        pdo_gfx_mark_movie(px0, py0, px0 + (float)movie_w * sx, py0 + (float)movie_h * sy, false);
     } else    /* not known: the opening's shape, 16:9 from the quad's top */
-        pdo_gfx_mark_movie(x0, y0, x1, y0 + (x1 - x0) * 9.0f / 16.0f);
+        pdo_gfx_mark_movie(x0, y0, x1, y0 + (x1 - x0) * 9.0f / 16.0f, false);
 }
+
+/* The movie's picture, filtered smoothly. The game asks for point sampling
+ * (0x00068917), the same thing on the console, which shows it texel for
+ * pixel; drawn at a higher internal resolution it made every texel a hard
+ * square. Bilinear needs the quad where the console has it: the game takes
+ * half a pixel off its corners (0x000684F2) for D3D's pixel centres at
+ * whole numbers, ours are at halves, so every sample would fall between two
+ * texels and blur. Half a pixel back puts them on the texels' centres: at 1x
+ * the picture is the movie's own pixels. Clamped: above 1x the outermost
+ * samples would otherwise blend with the opposite edge. */
+static void smooth_movie(pdo_draw *d)
+{
+    d->tex[0].mag_filter = d->tex[0].min_filter = 2;    /* D3DTEXF_LINEAR */
+    d->tex[0].address_u = d->tex[0].address_v = 3;      /* D3DTADDRESS_CLAMP */
+    d->viewport[0] += 0.5f;
+    d->viewport[1] += 0.5f;
+}
+
+#ifdef PDO_PROGRAM_PD1
+bool pdo_pd1_movie_texture(uint32_t texture);     /* src/pd1/movie.c */
+
+/* pd1's movie: the quad with its movie texture, all of it the picture. */
+static void mark_pd1_movie(uint32_t base, uint32_t stride, uint32_t first, uint32_t count)
+{
+    float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t at = base + (first + i) * stride;
+        x0 = SDL_min(x0, MEMF(at)); x1 = SDL_max(x1, MEMF(at));
+        y0 = SDL_min(y0, MEMF(at + 4)); y1 = SDL_max(y1, MEMF(at + 4));
+    }
+    pdo_gfx_mark_movie(x0, y0, x1, y1, true);
+}
+#endif
 
 static void fill_draw_state(pdo_draw *d, bool pretransformed)
 {
@@ -2641,8 +2675,14 @@ static void submit_draw(uint32_t type, uint32_t base, uint32_t stride, uint32_t 
         }
     }
     fill_draw_state(&d, pre);
-    if (d.caller[0] == PROG_VA(0x000688E3u, 0) && pre && count >= 2 && stride >= 8)
+    if (d.caller[0] == PROG_VA(0x000688E3u, 0) && pre && count >= 2 && stride >= 8) {
         mark_movie(st.vshader, base, stride, first, count);
+        smooth_movie(&d);
+    }
+#ifdef PDO_PROGRAM_PD1
+    if (pre && count >= 2 && stride >= 8 && pdo_pd1_movie_texture(st.tex[0]))
+        mark_pd1_movie(base, stride, first, count);
+#endif
     {   /* PDO_CAPTURE=frame: the render-state table around fog, once. */
         static long long cap = -2;
         if (cap == -2)

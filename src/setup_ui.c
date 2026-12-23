@@ -90,14 +90,14 @@ static int ask_source(ui *u, const char *extra)
     snprintf(text, sizeof text,
              "%s%s"
              "Orta Recomp needs your own copy of Panzer Dragoon Orta (USA).\n\n"
-             "Choose its disc image (.iso / .xiso). Its files are copied into the "
+             "Choose its disc image (.iso, .xiso or .chd). Its files are copied into the "
              "app's own storage, so the image itself can be deleted afterwards.",
              extra ? extra : "", extra ? "\n\n" : "");
 #else
     snprintf(text, sizeof text,
              "%s%s"
              "Orta Recomp needs your own copy of Panzer Dragoon Orta (USA).\n\n"
-             "Choose either a disc image (.iso / .xiso) or a folder that already "
+             "Choose either a disc image (.iso, .xiso or .chd) or a folder that already "
              "holds all of the game's files (default.xbe and the rest of the disc).\n\n"
              "A disc image is copied into:\n%s",
              extra ? extra : "", extra ? "\n\n" : "", pdo_data_dir());
@@ -119,7 +119,7 @@ static bool pick(ui *u, int choice, char *out, size_t len)
 {
 #ifndef __ANDROID__
     static const SDL_DialogFileFilter filters[] = {
-        { "Xbox disc images", "iso;xiso" },
+        { "Xbox disc images", "iso;xiso;chd" },
         { "All files", "*" },
     };
 #endif
