@@ -10,7 +10,7 @@ History and detail: `docs/archive/state-to-v0.1.md` (to the release) and
 ## How it fits together
 
 - `tools/recomp.py`: the USA `default.xbe` -> `gen/` through xboxrecomp
-  v0.13.1 and patches 0001-0049 (`patches/xboxrecomp/`), with seeds for
+  v0.13.1 and patches 0001-0050 (`patches/xboxrecomp/`), with seeds for
   functions the sweep misses (`tools/pdo_seeds.json`; every failed indirect
   call seen in play is seeded). 42 lifter jumps still go to stubs, all from
   data decoded as code.
@@ -179,6 +179,11 @@ offsets and the nearest game function (`sub_XXXXXXXX`), no symbols needed.
    approximations (equal to an Intel CPU on all 2^32 inputs); 111 sites in
    Orta, 11 in pd1, mostly used unrefined. To watch in play: anything
    that hangs on a fast reciprocal (normals, culling, particles).
+   0050 (from Loons, its 0051, **changed**): starts behind switch tables,
+   and loops cut in two. Loons' own test for a start (the bytes before it
+   look like a ret) cut 3 real functions here and 17 in pd1; ours asks for
+   the switch table. Stubs 41 -> 39 (pd1 39 -> 32), all that are left data
+   read as code; nothing that was lost had an effect in play.
 
 ## Testing
 

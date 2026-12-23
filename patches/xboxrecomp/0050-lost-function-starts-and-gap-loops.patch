@@ -1,0 +1,327 @@
+diff --git a/tools/disasm/config.py b/tools/disasm/config.py
+index 07f74bb..45cec89 100644
+--- a/tools/disasm/config.py
++++ b/tools/disasm/config.py
+@@ -11,6 +11,8 @@ JSON, so these numbers are only for anything that consults this module
+ directly.
+ """
+ 
++import re
++
+ # ============================================================
+ # XBE Memory Layout (reference fallback - see configure_from_xbe())
+ # ============================================================
+@@ -151,6 +153,16 @@ PROLOGUE_PUSH_EBP_MOV_ALT = bytes([0x55, 0x89, 0xE5])
+ # CC padding byte (int 3 / debug break)
+ CC_PADDING = 0xCC
+ 
++
++def is_padding(mnemonic, operands):
++    """An instruction compilers pad with: nop, int3, `mov edi, edi`,
++    `lea ecx, [ecx]`."""
++    if mnemonic == "mov":
++        return re.fullmatch(r"(\w+), \1", operands) is not None
++    if mnemonic == "lea":
++        return re.fullmatch(r"(\w+), (?:dword ptr )?\[\1(?: \+ 0)?\]", operands) is not None
++    return mnemonic in ("nop", "int3")
++
+ # Minimum CC padding run length to consider as function boundary
+ MIN_CC_RUN = 1
+ 
+diff --git a/tools/disasm/disasm.py b/tools/disasm/disasm.py
+index 8e8f83b..eb8327b 100644
+--- a/tools/disasm/disasm.py
++++ b/tools/disasm/disasm.py
+@@ -70,9 +70,75 @@ class Disassembler:
+         Yes when a run reached it (observed_seeds), or when it decodes as a
+         prologue, which means the sweep is the one out of phase. See the
+         seeding loop in run() for the cases behind each.
++
++        Or when it is a function right behind a switch's tables, which the
++        sweep walked as code (_follows_switch_tables). Loons' 0x0016ADC0
++        opens with the C++ exception frame (`push -1; push handler; mov eax,
++        fs:[0]`, no prologue the probe knows); stubbed, a weapon's model was
++        never loaded. Panzer Dragoon Orta's 0x00104020 is a lone `jmp`.
+         """
+         return (addr in self.observed_seeds
+-                or self.engine.probes_as_prologue(addr))
++                or self.engine.probes_as_prologue(addr)
++                or (addr % 16 == 0 and self._follows_switch_tables(addr)
++                    and self.engine.probes_as_function_body(addr)))
++
++    def _follows_switch_tables(self, addr: int) -> bool:
++        """Does decoding from the end of a switch's tables come to addr, at
++        the end of a function?
++
++        The bytes just before addr do not tell: 0xC2, 0xC3, 0xCC and 0x90
++        are everyday operand bytes, and an address that a data table happens
++        to spell is 16-byte aligned often enough. Judged by them, 3 addresses
++        in Orta and 17 in its Panzer Dragoon were taken for starts, every one
++        inside an instruction of a real function (0x00040380, in `mov eax,
++        edx; push esi; shr eax, 0x1f`: 8B C2 56 C1 E8 1F). The sweep only
++        goes out of phase over data, so ask for the data: an indexed jump
++        whose table lies before addr. From the end of its tables the code is
++        in phase again.
++        """
++        lo = addr - 0x2000
++        section = self.image.get_section_at_va(addr)
++        if section is None:
++            return False
++        lo = max(lo, section.virtual_addr)
++        code = self.image.read_bytes_at_va(lo, addr - lo) or b""
++
++        def dword(va):
++            return int.from_bytes(code[va - lo:va - lo + 4], "little")
++
++        pos = code.find(b"\xff\x24")
++        while pos >= 0:
++            # jmp [reg*4 + table]
++            table = dword(lo + pos + 3)
++            if (pos + 7 <= len(code) and code[pos + 2] & 0xC7 == 0x85
++                    and lo + pos + 7 <= table <= addr - 4):
++                end = table
++                while end + 4 <= addr and lo <= dword(end) < table:
++                    end += 4
++                entries = (end - table) // 4
++                if entries and self._decodes_to_start(end, addr):
++                    return True
++                # The switch's byte table, if it has one: indices of entries.
++                while entries and end < addr and code[end - lo] < entries:
++                    end += 1
++                if entries and self._decodes_to_start(end, addr):
++                    return True
++            pos = code.find(b"\xff\x24", pos + 1)
++        return False
++
++    def _decodes_to_start(self, va: int, addr: int) -> bool:
++        """Decoding from va, the end of a table, arrives at addr with the
++        code before it finished: a ret or a jmp, then only padding."""
++        ended = True
++        while va < addr:
++            insn = self.engine.decode_only(va)
++            if insn is None:
++                return False
++            mnemonic, operands, size = insn
++            if not config.is_padding(mnemonic, operands):
++                ended = mnemonic in ("ret", "jmp")
++            va += size
++        return va == addr and ended
+ 
+     def run(self) -> bool:
+         """
+diff --git a/tools/disasm/engine.py b/tools/disasm/engine.py
+index db71403..b1ee15c 100644
+--- a/tools/disasm/engine.py
++++ b/tools/disasm/engine.py
+@@ -703,6 +703,13 @@ class DisasmEngine:
+             return False
+         return second.mnemonic in config.RET_MNEMONICS
+ 
++    def decode_only(self, addr: int):
++        """(mnemonic, operands, size) at addr, decoded without recording it;
++        None when the bytes are not an instruction."""
++        data = self.image.read_bytes_at_va(addr, 16)
++        insn = next(self._cs.disasm(data or b"", addr, count=1), None)
++        return insn and (insn.mnemonic.lower(), insn.op_str, insn.size)
++
+     def probes_as_function_body(self, addr: int,
+                                 max_insns: int = 8192) -> bool:
+         """
+diff --git a/tools/disasm/functions.py b/tools/disasm/functions.py
+index 4927abb..22c7ac9 100644
+--- a/tools/disasm/functions.py
++++ b/tools/disasm/functions.py
+@@ -162,12 +162,76 @@ class FunctionDetector:
+         self._pass_seed_aliases()
+ 
+         self._build_alias_entries()
++        self._close_gap_alias_branches()
+ 
+         # Populate call graph
+         self._build_call_graph()
+ 
+         return len(self.functions)
+ 
++    def _close_gap_alias_branches(self) -> None:
++        """_close_alias_branches again, with the aliases themselves as bodies.
++
++        _build_alias_entries looks for the body a branch lands in among the
++        functions known before any alias was built. An alias in a gap (a
++        method only a vtable names) is a body like them once built, and a
++        piece cut from it can branch back into it. Loons' stream refill
++        0x001A4AE0 is one: the back-edge of its loop, at 0x001A4BA1 in the
++        piece 0x001A4B8B, went to a stub for 0x001A4B20, so a refill that had
++        a second buffer to fill returned without its epilogue. (The same
++        shape in the CRT memmove of Orta's Panzer Dragoon, 0x0020FFF4, is in
++        a piece nothing enters.)
++
++        A gap alias can run on over functions nobody has found yet. A branch
++        to the start of one is a tail jump, not a branch back: it is left for
++        the caller to seed as the function it is (_starts_after_ret).
++        """
++        while True:
++            # The outermost bodies: aliases overlap what they sit in, and the
++            # lookup takes the nearest start.
++            bodies = []
++            for start, end in sorted((f.start, f.end) for f in self.functions.values()):
++                if not bodies or start >= bodies[-1][1]:
++                    bodies.append((start, end))
++            starts = [b[0] for b in bodies]
++            found = {}
++            for start, end in [(f.start, f.end) for f in self.functions.values()]:
++                for insn in self.engine.get_instructions_in_range(start, end):
++                    t = insn.jump_target if insn.is_branch else None
++                    if (t is None or start <= t < end or t in found
++                            or t in self._alias_entries or t in self.functions
++                            or t not in self.engine.instructions):
++                        continue
++                    i = bisect.bisect_right(starts, t) - 1
++                    if (i >= 0 and bodies[i][0] < t < bodies[i][1]
++                            and not self._starts_after_ret(t)):
++                        found[t] = bodies[i][1]
++            if not found:
++                return
++            print(f"  {len(found)} branch target(s) back into a piece in a gap made alias entries")
++            self._alias_entries.update(found)
++            while self._build_alias_functions(bodies, starts):
++                pass
++
++    def _starts_after_ret(self, addr: int) -> bool:
++        """addr is where the linker puts a function: on a 16-byte boundary,
++        the instruction before it, padding aside, a ret."""
++        if addr % 16:
++            return False
++        at = addr
++        for _ in range(16):
++            before = next((insn for insn in map(self.engine.get_instruction,
++                                                range(at - 1, at - 16, -1))
++                           if insn is not None and insn.end_address == at), None)
++            if before is None:
++                return False
++            if before.is_ret:
++                return True
++            if not config.is_padding(before.mnemonic, before.op_str):
++                return False
++            at = before.address
++        return False
++
+     def _pass_gap_prologues(self, sections: List[SectionInfo]) -> bool:
+         """A function that starts right after a ret, with no padding between.
+ 
+diff --git a/tools/disasm/test_switch_table_start.py b/tools/disasm/test_switch_table_start.py
+new file mode 100644
+index 0000000..7be13dc
+--- /dev/null
++++ b/tools/disasm/test_switch_table_start.py
+@@ -0,0 +1,111 @@
++"""A function right behind a switch's tables is kept; an address inside a real
++instruction is not, whatever the bytes before it look like. And a branch back
++into a piece in a gap gets an entry, but not one to a function's start.
++"""
++import os
++import struct
++import sys
++import unittest
++
++import capstone
++
++sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
++
++from tools.disasm.disasm import Disassembler  # noqa: E402
++from tools.disasm.engine import DisasmEngine  # noqa: E402
++from tools.disasm.functions import FunctionDetector, Function  # noqa: E402
++from tools.disasm import test_alias_bounds as fixture  # noqa: E402
++
++BASE = 0x1000
++
++
++class _Section:
++    name, executable, virtual_addr = ".text", True, BASE
++
++    def __init__(self, size):
++        self.virtual_size = self.raw_size = size
++
++
++class _Image:
++    def __init__(self, code):
++        self.code, self.section = code, _Section(len(code))
++
++    def get_section_at_va(self, va):
++        return self.section if BASE <= va < BASE + len(self.code) else None
++
++    def get_section_data(self, section):
++        return self.code
++
++    def read_bytes_at_va(self, va, n):
++        return self.code[va - BASE:va - BASE + n] if self.get_section_at_va(va) else None
++
++
++def _trusts(code, addr):
++    d = Disassembler.__new__(Disassembler)
++    d.observed_seeds = set()
++    d.image = _Image(code)
++    d.engine = DisasmEngine.__new__(DisasmEngine)
++    d.engine.image, d.engine.instructions = d.image, {}
++    d.engine._cs = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
++    d.engine._cs.detail = True
++    return d._trust_mid_instruction_seed(addr)
++
++
++def _switch(byte_table=b"", tail=b""):
++    """jmp [eax*4 + 0x1010], two cases, a table of two, then the rest."""
++    code = b"\xff\x24\x85" + struct.pack("<I", 0x1010) + b"\xc3\x90\x90\x90\x90\x90\x90\x90\x90"
++    return code + struct.pack("<II", 0x1007, 0x1008) + byte_table + tail
++
++
++class SwitchTableStartTest(unittest.TestCase):
++    def test_a_start_right_after_the_byte_table(self):
++        # Orta's 0x00104020: `jmp rel32` after a byte table, no ret before it.
++        code = _switch(b"\x00\x01\x01\x00\x01\x01\x01\x01", b"\xe9\xdb\x00\x00\x00" + b"\x90" * 32)
++        self.assertTrue(_trusts(code, 0x1020))
++
++    def test_a_start_after_padding_behind_the_table(self):
++        # Loons' 0x0016ADC0: push -1; push handler; ... ret
++        code = _switch(b"\x00\x01", b"\x90" * 6 + b"\x6a\xff\x68\x00\x10\x00\x00\x59\x59\xc3")
++        self.assertTrue(_trusts(code, 0x1020))
++
++    def test_operand_bytes_that_look_like_a_ret_are_not_one(self):
++        # Orta's 0x00040380: mov eax, edx; push esi; shr eax, 0x1f; ret.
++        code = b"\x40" * 12 + b"\x8b\xc2\x56\xc1\xe8\x1f\xc3" + b"\x90" * 16
++        self.assertEqual(code[13:16], b"\xc2\x56\xc1")
++        self.assertFalse(_trusts(code, 0x1010))
++
++    def test_inside_an_instruction_of_a_function_behind_a_table(self):
++        # In phase again after the table: 0x1030 is inside the shr.
++        code = _switch(b"\x00\x01", b"\x90" * 6 + b"\x40" * 12 + b"\x8b\xc2\x56\xc1\xe8\x1f\xc3" + b"\x90" * 16)
++        self.assertFalse(_trusts(code, 0x1030))
++
++    def test_middle_of_a_function_behind_a_table(self):
++        code = _switch(b"\x00\x01", b"\x90" * 6 + b"\x40" * 16 + b"\x40\xc3" + b"\x90" * 16)
++        self.assertFalse(_trusts(code, 0x1030))
++
++
++def _gap(insns, functions):
++    det = FunctionDetector.__new__(FunctionDetector)
++    det.engine = fixture._Engine(insns)
++    det.image, det.labels = fixture._Image(), fixture._Labels()
++    det.functions = {s: Function(start=s, end=e, name=f"sub_{s:08X}") for s, e in functions}
++    det._alias_entries = {s: e for s, e in functions}
++    det._candidates = {}
++    for insn in insns:
++        insn.mnemonic, insn.op_str = "ret" if insn.is_ret else "inc", "eax"
++    det._close_gap_alias_branches()
++    return sorted(set(det.functions) - {s for s, _ in functions})
++
++
++class GapBranchTest(unittest.TestCase):
++    def test_a_loop_cut_in_two_branches_back_into_the_first_piece(self):
++        insns = fixture._code(0x1000, 0x1040, rets={0x103C}, jccs={0x1030: 0x1008})
++        self.assertEqual(_gap(insns, [(0x1000, 0x1040), (0x1020, 0x1040)]), [0x1008])
++
++    def test_a_function_start_the_piece_ran_over_is_left_alone(self):
++        insns = fixture._code(0x1000, 0x1060, rets={0x101C, 0x105C}, jccs={0x1050: 0x1020})
++        self.assertEqual(_gap(insns, [(0x1000, 0x1060), (0x1040, 0x1060)]), [])
++
++
++if __name__ == "__main__":
++    unittest.main()
