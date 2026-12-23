@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.1.22 (beta)
 
 ### Added
 
@@ -19,6 +19,8 @@
 
 ### Changed
 
+- Display > Movies: "Bars" is now called "No bars", as it takes them away.
+  Your setting is kept.
 - Movies are filtered smoothly (bilinear) when Resolution is above 1x,
   instead of showing each of their pixels as a hard square, and are no
   longer drawn half a pixel up and to the left. (The original Panzer
