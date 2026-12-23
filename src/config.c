@@ -615,6 +615,29 @@ bool pdo_settings_set(const pdo_config *cfg, const char *name, const char *value
     return true;
 }
 
+bool pdo_settings_arg_changed(const char *name)
+{
+    char key[40], line[PDO_PATH_MAX + 48];
+    pdo_config none;
+    char *text;
+    bool changed = false;
+
+    if (!setting_key(name, key, sizeof key))
+        return false;
+    text = SDL_malloc(CONFIG_TEXT);
+    if (!text)
+        return false;
+    SDL_zero(none);
+    if (config_text(&none, text, CONFIG_TEXT) >= 0) {
+        line_of(text, key, line, sizeof line);
+        for (int i = 0; i < n_overrides; i++)       /* given twice, the last counts */
+            if (strcmp(overrides[i].key, key) == 0)
+                changed = strcmp(overrides[i].after, line) != 0;
+    }
+    SDL_free(text);
+    return changed;
+}
+
 /* The settings in the log: at the start, and again when the menu closes
  * with any of them changed (a log's start alone left changes made in
  * play out of it). */

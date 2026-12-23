@@ -1410,10 +1410,12 @@ static void mark_movie(uint32_t fvf, uint32_t base, uint32_t stride, uint32_t fi
  * half a pixel off its corners (0x000684F2) for D3D's pixel centres at
  * whole numbers, ours are at halves, so every sample would fall between two
  * texels and blur. Half a pixel back puts them on the texels' centres: at 1x
- * the picture is the movie's own pixels. */
+ * the picture is the movie's own pixels. Clamped: above 1x the outermost
+ * samples would otherwise blend with the opposite edge. */
 static void smooth_movie(pdo_draw *d)
 {
     d->tex[0].mag_filter = d->tex[0].min_filter = 2;    /* D3DTEXF_LINEAR */
+    d->tex[0].address_u = d->tex[0].address_v = 3;      /* D3DTADDRESS_CLAMP */
     d->viewport[0] += 0.5f;
     d->viewport[1] += 0.5f;
 }

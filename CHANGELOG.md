@@ -28,6 +28,12 @@
   Xbox CPU's 12-bit approximations instead of exact values, as the game
   was made with (from Concept of Love).
 
+### Fixed
+
+- A setting given on the command line and then changed in the menu went
+  back to the command line's when the game started the original Panzer
+  Dragoon, or returned from it.
+
 ## v0.1.21 (beta)
 
 ### Changed

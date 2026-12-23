@@ -68,6 +68,7 @@ typedef struct options {
     const char *log_dir;
     const char *program;
     const char *launch_data;    /* a program before this one handed this over */
+    bool        restarted;      /* the options menu's Restart now (relaunch.c) */
     int         n_set;          /* settings for this run: --NAME VALUE */
     const char *set_name[64], *set_value[64];
     char        set_buf[64][48];
@@ -147,6 +148,8 @@ static bool parse_args(int argc, char **argv, options *o)
             o->program = argv[++i];
         else if (strcmp(argv[i], "--launch-data") == 0 && i + 1 < argc)
             o->launch_data = argv[++i];
+        else if (strcmp(argv[i], "--restarted") == 0)
+            o->restarted = true;
         else if (strcmp(argv[i], "--pd1") == 0) {
             o->boot = true;
             o->program = "pd1";
@@ -218,8 +221,8 @@ static void remove_running_marker(void)
 }
 #endif
 
-/* append: a run started by the program before it (relaunch.c) carries on
- * that run's log. */
+/* append: a run started by the one before it (relaunch.c: the disc's other
+ * program, Restart now) carries on that run's log. */
 static bool open_log(const char *path, bool append)
 {
 #ifdef _WIN32
@@ -546,7 +549,8 @@ int main(int argc, char **argv)
 #ifdef __ANDROID__
     atexit(remove_running_marker);
 #endif
-    if (opt.log && !open_log(opt.log, opt.launch_data != NULL))
+    const bool carries_on = opt.launch_data || opt.restarted;
+    if (opt.log && !open_log(opt.log, carries_on))
         return 2;
 #ifdef PDO_RELEASE
     /* --import-iso and --check answer in the terminal, not the log. */
@@ -554,11 +558,11 @@ int main(int argc, char **argv)
         char log[PDO_PATH_MAX], old[PDO_PATH_MAX];
         snprintf(log, sizeof log, "%sortarecomp.log", pdo_log_dir());
         snprintf(old, sizeof old, "%sortarecomp-previous.log", pdo_log_dir());
-        if (!opt.launch_data) {
+        if (!carries_on) {
             SDL_RemovePath(old);
             SDL_RenamePath(log, old);
         }
-        open_log(log, opt.launch_data != NULL);
+        open_log(log, carries_on);
     }
 #endif
     SDL_SetAppMetadata(APP_NAME, PDO_VERSION, "io.github.ortarecomp");

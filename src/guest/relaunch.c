@@ -150,13 +150,15 @@ static HWND window_of(DWORD pid)
 
 /* Start OrtaRecomp again on `program`: this run's arguments without the ones
  * that chose the program or the launcher, then --boot --program NAME
- * --launch-data FILE (none if data_file is NULL). Returns only if it could
+ * --launch-data FILE, or --restarted if data_file is NULL. A setting's
+ * argument the player has changed in the menu since is left out: the new
+ * run reads the change from the settings file. Returns only if it could
  * not. */
 static void restart_on(pdo_program program, const char *data_file)
 {
     const char *extra[] = { "--boot", "--program", pdo_program_name(program),
-                            "--launch-data", data_file };
-    size_t n_extra = data_file ? SDL_arraysize(extra) : 3;
+                            data_file ? "--launch-data" : "--restarted", data_file };
+    size_t n_extra = data_file ? 5 : 4;
     const char *args[64];
     int n = 0;
 
@@ -168,8 +170,18 @@ static void restart_on(pdo_program program, const char *data_file)
             continue;
         }
         if (!strcmp(a, "--boot") || !strcmp(a, "--no-boot") || !strcmp(a, "--setup") || !strcmp(a, "--check")
-                || !strcmp(a, "--pd1"))
+                || !strcmp(a, "--pd1") || !strcmp(a, "--restarted"))
             continue;
+        if (!strncmp(a, "--", 2)) {     /* --name value, --name=value or --name, as main.c reads them */
+            char name[48];
+            const char *eq = strchr(a, '=');
+            SDL_strlcpy(name, a + 2, eq ? SDL_min(sizeof name, (size_t)(eq - a) - 1) : sizeof name);
+            if (pdo_settings_arg_changed(name)) {
+                if (!eq && i + 1 < saved_argc && strncmp(saved_argv[i + 1], "--", 2) != 0)
+                    i++;
+                continue;
+            }
+        }
         args[n++] = a;
     }
     for (size_t i = 0; i < n_extra; i++)

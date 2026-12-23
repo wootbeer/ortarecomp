@@ -12,7 +12,7 @@ History and detail: `docs/archive/state-to-v0.1.md` (to the release) and
 - `tools/recomp.py`: the USA `default.xbe` -> `gen/` through xboxrecomp
   v0.13.1 and patches 0001-0050 (`patches/xboxrecomp/`), with seeds for
   functions the sweep misses (`tools/pdo_seeds.json`; every failed indirect
-  call seen in play is seeded). 42 lifter jumps still go to stubs, all from
+  call seen in play is seeded). 39 lifter jumps still go to stubs, all from
   data decoded as code.
 - Two programs in one executable: Orta and pd1 (Open 7), each with its own
   generated folder, sources and CMake target (`docs/two-programs.md`).

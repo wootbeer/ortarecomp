@@ -128,6 +128,9 @@ bool pdo_settings_save(void);
 bool pdo_settings_set(const pdo_config *cfg, const char *name, const char *value);
 /* Whether pdo_settings_set takes name (before the settings are loaded). */
 bool pdo_settings_known(const char *name);
+/* A setting the command line gave has been changed since (in the menu): a
+ * restart must not pass that argument on, it would undo the change. */
+bool pdo_settings_arg_changed(const char *name);
 /* The settings into the log, when they differ from the last time. */
 void pdo_settings_log(void);
 
