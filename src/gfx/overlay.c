@@ -1011,7 +1011,7 @@ static float value_of(int item, char *v, size_t n)
     case ITEM_HUD:    snprintf(v, n, "%s", s->hud_edges ? "Edges" : "Centered"); break;
     case ITEM_BARS:   snprintf(v, n, "%s", s->zoom_bars ? "Zoom" : "Original"); break;
     case ITEM_MOVIES: {
-        static const char *mfits[PDO_MOVIE_COUNT] = { "Original", "Bars", "Stretch", "Zoom" };
+        static const char *mfits[PDO_MOVIE_COUNT] = { "Original", "No bars", "Stretch", "Zoom" };
         snprintf(v, n, "%s", mfits[s->movie_fit]);
         break;
     }

@@ -222,14 +222,16 @@ static void remove_running_marker(void)
 #endif
 
 /* append: a run started by the one before it (relaunch.c: the disc's other
- * program, Restart now) carries on that run's log. */
+ * program, Restart now) carries on that run's log. Every write goes to the
+ * end either way: the two overlap until the new window is up, and the old
+ * one's last lines landed on top of the new one's first. */
 static bool open_log(const char *path, bool append)
 {
 #ifdef _WIN32
-    int fd = _open(path, _O_WRONLY | _O_CREAT | (append ? _O_APPEND : _O_TRUNC) | _O_BINARY,
+    int fd = _open(path, _O_WRONLY | _O_CREAT | _O_APPEND | (append ? 0 : _O_TRUNC) | _O_BINARY,
                    _S_IREAD | _S_IWRITE);
 #else
-    int fd = open(path, O_WRONLY | O_CREAT | (append ? O_APPEND : O_TRUNC), 0644);
+    int fd = open(path, O_WRONLY | O_CREAT | O_APPEND | (append ? 0 : O_TRUNC), 0644);
 #endif
 
     if (fd < 0) {
