@@ -104,27 +104,16 @@ Facts about pd1 itself are in `docs/orta-facts.md`.
   texture (three 640x480 layers) in about six blended passes.
 - pd1-only so far: its frame limiter (`src/pd1/frame.c`; it counts vblanks
   with its vertical-blank callback, which `src/hle/d3d_hle.c` now runs once
-  per vblank from its waits, as the console's interrupt does) and two seeds.
+  per vblank from its waits, as the console's interrupt does), its screen
+  quads half a pixel right and its movies' mark for Display > Movies
+  (`src/pd1/movie.c`; the marking is `mark_pd1_movie` in `d3d_hle.c`, and
+  the frame's other layers are allowed for in `movie_only`), and two seeds.
 
 ## Next
 
 1. **Play pd1 through** (needs a person: input, sound by ear, the stages):
    expect pd1's own game code issues, not the XDK's.
-2. **Display > Movies other than Original** (Bars, Stretch, Zoom) do not
-   apply to pd1's movies yet; Original, the default, is the game's own
-   frame and fine. They need the movie picture marked: Orta's checks
-   (`d3d_hle.c` `mark_movie`, draw returning to 0x000688E3; `dsound_hle.c`
-   movie open at 0x000687E9) are 0 for pd1. pd1 starts every movie through
-   0x00124D99 (cdecl, the .sfd name: an `_enter` hook calling
-   `pdo_movie_opened` gives the picture size), but draws every 2D quad, the
-   movie's among them, from one list renderer, so the caller does not
-   tell the movie quad. Its texture does: the draw with the texture object
-   at *0x0096D4B0 bound, while 0x0096D4C8 (a movie is open) is 1. The quad
-   is not the frame's first draw (layer 0 goes under it), which
-   `movie_only` expects; its place and shape are in `docs/orta-facts.md`.
-   Orta's bilinear movies (`smooth_movie`) are not needed: pd1 draws its
-   movies bilinear itself.
-3. **Switch in-process** (done for now by restarting; Android wants
+2. **Switch in-process** (done for now by restarting; Android wants
    in-process). Today: the kernel calls `xbox_relaunch_hook` at
    HalReturnToFirmware (patch 0037); `src/guest/relaunch.c` reads the launch
    data page XLaunchNewImage filled (path at +8), and for `default.xbe` or

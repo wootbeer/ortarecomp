@@ -288,6 +288,8 @@ typedef struct frame_data {
     Uint64 stamp;           /* when it was handed over */
     bool movie;             /* pdo_gfx_mark_movie: the movie's picture, x0 y0 x1 y1 */
     float movie_rect[4];
+    bool movie_layered;     /* pd1: the picture is command movie_cmd or the next, among layers */
+    uint32_t movie_cmd;
     /* Main thread: the frame's own GPU copies, uploaded once (on_gpu) and
      * used for every frame shown from it. */
     SDL_GPUBuffer *gvb, *gib, *gblob, *gconst;
@@ -571,8 +573,10 @@ void pdo_gfx_set_draw_source(const void *src)
     draw_src = (uintptr_t)src;
 }
 
-void pdo_gfx_mark_movie(float x0, float y0, float x1, float y1)
+void pdo_gfx_mark_movie(float x0, float y0, float x1, float y1, bool layered)
 {
+    F->movie_layered = layered;
+    F->movie_cmd = layered ? F->ncmds : 0;
     F->movie = x1 > x0 && y1 > y0;
     F->movie_rect[0] = x0;
     F->movie_rect[1] = y0;
@@ -622,7 +626,11 @@ static bool screen_rect(const frame_data *f, const command *c, float r[4])
  * 0x0006A0A8 at a movie's start and end) and screen-space draws such as
  * subtitles. Those outside the picture make its caption (cap, false if
  * none): drawn over the bottom of the picture instead of being cut off.
- * Anything else (3D, a vertex program): the whole frame instead. */
+ * Anything else (3D, a vertex program): the whole frame instead.
+ * pd1's frame is a stack of full-screen layers with the picture between
+ * them: what lies under it and over it is part of it, and the caption is
+ * the frame below the picture, black where there are no words (the caption
+ * is laid on by the lighter of the two). */
 static bool movie_only(const frame_data *f, float r[4], float cap[4], bool *has_cap)
 {
     bool movie = false;
@@ -636,14 +644,16 @@ static bool movie_only(const frame_data *f, float r[4], float cap[4], bool *has_
     for (uint32_t i = 0; i < f->ncmds; i++) {
         const command *c = &f->cmds[i];
         float d[4];
-        if (c->kind != CMD_DRAW)
+        if (c->kind != CMD_DRAW || i < f->movie_cmd)
             continue;
-        if (!movie) {           /* the first draw: the movie */
+        if (!movie) {           /* the first draw (pd1: the marked one): the movie */
             movie = true;
             continue;
         }
         if (!screen_rect(f, c, d))
             return false;
+        if (f->movie_layered)
+            continue;
         if (!c->draw.tex[0].data && d[0] <= 0.5f && d[1] <= 0.5f && d[2] >= (float)frame_w - 0.5f &&
             d[3] >= (float)frame_h - 0.5f)
             continue;           /* a fade */
@@ -663,9 +673,16 @@ static bool movie_only(const frame_data *f, float r[4], float cap[4], bool *has_
             cap[3] = SDL_max(cap[3], d[3]);
         }
     }
+    if (f->movie_layered && movie) {
+        cap[0] = 0.0f;
+        cap[1] = SDL_ceilf(r[3]);
+        cap[2] = (float)frame_w;
+        cap[3] = (float)frame_h;
+        *has_cap = true;
+    }
     if (*has_cap && (cap[2] - cap[0] < 1.0f || cap[3] - cap[1] < 1.0f))
         *has_cap = false;
-    return r[2] - r[0] >= 16.0f && r[3] - r[1] >= 16.0f;
+    return movie && r[2] - r[0] >= 16.0f && r[3] - r[1] >= 16.0f;
 }
 
 /* The frame on the screen's movie picture and caption, worked out when it
@@ -5940,6 +5957,7 @@ static void present_to_window(SDL_GPUCommandBuffer *cmd)
     SDL_GPURenderPass *pass;
     SDL_GPUViewport vp, fitv, cvp;
     SDL_Rect csc;
+    SDL_Rect psc = { 0 };       /* a movie alone: its picture */
     bool cap_draw = false;
 
     if (!have_swapchain || !screen_pipeline)
@@ -6048,6 +6066,12 @@ static void present_to_window(SDL_GPUCommandBuffer *cmd)
                 csc.h = (int)SDL_ceilf(ch * kc);
                 cap_draw = csc.w > 0 && csc.h > 0;
             }
+            /* The picture and no more: where the window is the taller of
+             * the two, the frame's own caption showed below it as well. */
+            psc.x = (int)SDL_max(SDL_floorf(((float)sw - rw * kx) / 2), 0.0f);
+            psc.y = (int)SDL_max(SDL_floorf(((float)sh - rh * ky) / 2), 0.0f);
+            psc.w = (int)sw - 2 * psc.x;
+            psc.h = (int)sh - 2 * psc.y;
             {
                 static Uint32 told_w, told_h;
                 static float told_r[4];
@@ -6096,13 +6120,16 @@ static void present_to_window(SDL_GPUCommandBuffer *cmd)
     {
         SDL_GPUTextureSamplerBinding tsb = { output, linear };
         float params[4] = { st->soft_filter ? 1.0f : 0.0f, 1.0f / (float)frame_h, st->fxaa && st->msaa == 1 ? 1.0f : 0.0f, 0 };
+        SDL_Rect all = { 0, 0, (int)sw, (int)sh };
         SDL_SetGPUViewport(pass, &vp);
+        if (psc.w > 0 && psc.h > 0)
+            SDL_SetGPUScissor(pass, &psc);
         SDL_BindGPUGraphicsPipeline(pass, screen_pipeline);
         SDL_BindGPUFragmentSamplers(pass, 0, &tsb, 1);
         SDL_PushGPUFragmentUniformData(cmd, 0, params, sizeof params);
         SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+        SDL_SetGPUScissor(pass, &all);
         if (cap_draw) {
-            SDL_Rect all = { 0, 0, (int)sw, (int)sh };
             SDL_SetGPUViewport(pass, &cvp);
             SDL_SetGPUScissor(pass, &csc);
             SDL_BindGPUGraphicsPipeline(pass, caption_pipeline);

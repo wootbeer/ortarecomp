@@ -378,7 +378,7 @@ static bool item_inactive(int item)
     if (launcher || pdo_program_active() == PDO_PROGRAM_ORTA)
         return false;
     switch (item) {
-    case ITEM_SCALE: case ITEM_ANISO: case ITEM_ASPECT: case ITEM_HUD: case ITEM_BARS: case ITEM_MOVIES:
+    case ITEM_SCALE: case ITEM_ANISO: case ITEM_ASPECT: case ITEM_HUD: case ITEM_BARS:
     case ITEM_SHADOWS: case ITEM_VSH: case ITEM_FVF: case ITEM_INTERP: case ITEM_BOX: case ITEM_RATE:
     case ITEM_LOGOS:
         return true;

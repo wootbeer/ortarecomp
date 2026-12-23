@@ -14,6 +14,9 @@
   start (it has separate widescreen layouts for its screens). The menu
   now offers it and starts the game again itself, settings kept.
 
+- **Movies** (Display: Bars, Stretch, Zoom) works in the original Panzer
+  Dragoon too.
+
 ### Changed
 
 - Movies are filtered smoothly (bilinear) when Resolution is above 1x,
@@ -33,6 +36,11 @@
 - A setting given on the command line and then changed in the menu went
   back to the command line's when the game started the original Panzer
   Dragoon, or returned from it.
+- The original Panzer Dragoon's whole picture was slightly blurred: it was
+  drawn half a pixel off, so each pixel was a mix of four. It is now as
+  sharp as the game's own.
+- With Movies on Bars, in a window taller than the film (4:3, 16:10, the
+  Steam Deck), subtitles showed twice: over the film and in the bar below.
 
 ## v0.1.21 (beta)
 

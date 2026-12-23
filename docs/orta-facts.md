@@ -612,7 +612,20 @@ pd1's movies: 0x00124DDE decodes each picture into texture 2 (640x480,
 then draws it over layer 0 as the quad at 0x007C5BC0: x 51..589, y
 116.5..363.5, texels 0.5 to the size + 0.5 (512 x 288 by default), blending
 off. Its filter is mode 1 (method +0x158, 0x001ABDC0: bilinear, both ways),
-which pd1 sets for everything it composes. pd1's thread priorities are all
+which pd1 sets for everything it composes. Over the movie go layer 2
+(0x007C5AC0, rows 960..1440 of the texture, if [0x008ECD08]), two fades,
+layer 1 (0x007C5B20, rows 480..960, if [0x008ECD0C]) and more fades.
+
+pd1's screen quads put texel n + 0.5 at x = n: they count on the Xbox's
+pixel centres being at whole numbers. Ours are at n + 0.5, so `src/pd1/movie.c`
+takes half a pixel off their texture coordinates (without it one-pixel
+stripes drew as flat grey at 1x). The two-corner quad writer (0x001B6760)
+gets the top right vertex's v from the second corner's specular colour (0),
+not from the first corner's 0.5: a half-texel slant the console has too,
+kept. The quads whose rows don't start at 0 use the four-corner writer
+(0x001B66E0).
+
+pd1's thread priorities are all
 CRI's (13 calls of SetThreadPriority, 0x001A7196), and it never calls
 RtlTryEnterCriticalSection.
 

@@ -1398,9 +1398,9 @@ static void mark_movie(uint32_t fvf, uint32_t base, uint32_t stride, uint32_t fi
          * 0..w, 0..h */
         float sx = (x1 - x0) / (u1 - u0), sy = (y1 - y0) / (v1 - v0);
         float px0 = x0 + (0.0f - u0) * sx, py0 = y0 + (0.0f - v0) * sy;
-        pdo_gfx_mark_movie(px0, py0, px0 + (float)movie_w * sx, py0 + (float)movie_h * sy);
+        pdo_gfx_mark_movie(px0, py0, px0 + (float)movie_w * sx, py0 + (float)movie_h * sy, false);
     } else    /* not known: the opening's shape, 16:9 from the quad's top */
-        pdo_gfx_mark_movie(x0, y0, x1, y0 + (x1 - x0) * 9.0f / 16.0f);
+        pdo_gfx_mark_movie(x0, y0, x1, y0 + (x1 - x0) * 9.0f / 16.0f, false);
 }
 
 /* The movie's picture, filtered smoothly. The game asks for point sampling
@@ -1419,6 +1419,23 @@ static void smooth_movie(pdo_draw *d)
     d->viewport[0] += 0.5f;
     d->viewport[1] += 0.5f;
 }
+
+#ifdef PDO_PROGRAM_PD1
+bool pdo_pd1_movie_texture(uint32_t texture);     /* src/pd1/movie.c */
+
+/* pd1's movie: the quad with its movie texture, all of it the picture. */
+static void mark_pd1_movie(uint32_t base, uint32_t stride, uint32_t first, uint32_t count)
+{
+    float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t at = base + (first + i) * stride;
+        x0 = SDL_min(x0, MEMF(at)); x1 = SDL_max(x1, MEMF(at));
+        y0 = SDL_min(y0, MEMF(at + 4)); y1 = SDL_max(y1, MEMF(at + 4));
+    }
+    pdo_gfx_mark_movie(x0, y0, x1, y1, true);
+}
+#endif
 
 static void fill_draw_state(pdo_draw *d, bool pretransformed)
 {
@@ -2662,6 +2679,10 @@ static void submit_draw(uint32_t type, uint32_t base, uint32_t stride, uint32_t 
         mark_movie(st.vshader, base, stride, first, count);
         smooth_movie(&d);
     }
+#ifdef PDO_PROGRAM_PD1
+    if (pre && count >= 2 && stride >= 8 && pdo_pd1_movie_texture(st.tex[0]))
+        mark_pd1_movie(base, stride, first, count);
+#endif
     {   /* PDO_CAPTURE=frame: the render-state table around fog, once. */
         static long long cap = -2;
         if (cap == -2)
