@@ -606,6 +606,16 @@ one list renderer (0x001B6AE0, from the main loop 0x00121B10) through
 0x001A8500. It loads TNRoman.bin, pad_alert.bmp, wave_00.cmp and
 NARATION.CGZ first, then OPENING.CGZ before the opening movie.
 
+pd1's movies: 0x00124DDE decodes each picture into texture 2 (640x480,
+32-bit, object at *0x0096D4B0) and keeps its size at 0x0096D628/0x0096D62C;
+0x0096D4C8 is 1 while a movie is open. The frame's composition (0x00123553)
+then draws it over layer 0 as the quad at 0x007C5BC0: x 51..589, y
+116.5..363.5, texels 0.5 to the size + 0.5 (512 x 288 by default), blending
+off. Its filter is mode 1 (method +0x158, 0x001ABDC0: bilinear, both ways),
+which pd1 sets for everything it composes. pd1's thread priorities are all
+CRI's (13 calls of SetThreadPriority, 0x001A7196), and it never calls
+RtlTryEnterCriticalSection.
+
 pd1's input: 0x001C39B0 reads XInput and fills a DirectInput style joystick
 state (lX = left stick x, lY = -y, ...), as the PC version it was ported
 from. Its cursor is moved by 0x0005EA44 (cdecl, an object whose +0x1C is

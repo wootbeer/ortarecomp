@@ -117,12 +117,13 @@ Facts about pd1 itself are in `docs/orta-facts.md`.
    movie open at 0x000687E9) are 0 for pd1. pd1 starts every movie through
    0x00124D99 (cdecl, the .sfd name: an `_enter` hook calling
    `pdo_movie_opened` gives the picture size), but draws every 2D quad, the
-   movie's among them, from one list renderer (0x001B6AE0, through the
-   draw routine 0x001A8500), so the movie quad needs another tell than the
-   caller (its texture, CRI's frame: 0x00124DDE locks the texture object
-   at *0x0096D4B0 and has CRI write the picture there). Orta's bilinear
-   movies (`smooth_movie`) wait for the same tell, and for a capture of
-   pd1's quad: its filter and any half-pixel offset are not known.
+   movie's among them, from one list renderer, so the caller does not
+   tell the movie quad. Its texture does: the draw with the texture object
+   at *0x0096D4B0 bound, while 0x0096D4C8 (a movie is open) is 1. The quad
+   is not the frame's first draw (layer 0 goes under it), which
+   `movie_only` expects; its place and shape are in `docs/orta-facts.md`.
+   Orta's bilinear movies (`smooth_movie`) are not needed: pd1 draws its
+   movies bilinear itself.
 3. **Switch in-process** (done for now by restarting; Android wants
    in-process). Today: the kernel calls `xbox_relaunch_hook` at
    HalReturnToFirmware (patch 0037); `src/guest/relaunch.c` reads the launch

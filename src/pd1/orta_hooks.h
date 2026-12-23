@@ -477,22 +477,24 @@
 /* cri_hle.c:142: 0x00485B28 -> 0x009F113C: 0x4 after 0x00485B24, used alike 2/2 */
 /* cri_hle.c:143: 0x00485B40 -> 0x009F1154: used alike 3/3 */
 /* d3d_hle.c:36: 0x002BD708 -> 0x00228F78: used alike 109/109 */
-/* d3d_hle.c:490: 0x002BD70C -> 0x00228F7C: used alike 1/1 */
-/* d3d_hle.c:554: 0x002BD918 -> 0x00229188: used alike 17/17 */
-/* d3d_hle.c:555: 0x002BD718 -> 0x00228F88: used alike 8/8 */
-/* d3d_hle.c:596: 0x00310BFC -> 0x006E7854: 0xE4 after 0x00310B18, used alike 2/2 */
-/* d3d_hle.c:828: 0x002AC080 -> 0x00219280: end of game code: the section after .text (Orta MMATRIX, pd1 D3D) */
-/* d3d_hle.c:976: 0x002BEB08 -> 0x0022A368: used alike 3/3 */
-/* d3d_hle.c:1029: 0x002BC618 -> 0x00227EA0: used alike 1/1 */
-/* d3d_hle.c:2293: 0x0006A24B is Orta's own game code */
-/* d3d_hle.c:2401: 0x0006A24B is Orta's own game code */
-/* d3d_hle.c:2402: 0x0006A4D6 is Orta's own game code */
-/* d3d_hle.c:2558: 0x000688E3 is Orta's own game code */
-/* d3d_hle.c:2808: 0x004EB1EC -> 0x0098D99C: used alike 4/4 */
-/* dsound_hle.c:412: 0x002CCFD0 -> 0x00237C70: used alike 2/2 */
-/* dsound_hle.c:413: 0x002DE590 -> 0x00249230: used alike 1/1 */
-/* dsound_hle.c:1044: 0x000687E9 is Orta's own game code */
-/* dsound_hle.c:1110: 0x0032DD9C -> 0x007B704C: used alike 2/2 */
+/* d3d_hle.c:545: 0x002BD70C -> 0x00228F7C: used alike 1/1 */
+/* d3d_hle.c:609: 0x002BD918 -> 0x00229188: used alike 17/17 */
+/* d3d_hle.c:610: 0x002BD718 -> 0x00228F88: used alike 8/8 */
+/* d3d_hle.c:651: 0x00310BFC -> 0x006E7854: 0xE4 after 0x00310B18, used alike 2/2 */
+/* d3d_hle.c:883: 0x002AC080 -> 0x00219280: end of game code: the section after .text (Orta MMATRIX, pd1 D3D) */
+/* d3d_hle.c:1031: 0x002BEB08 -> 0x0022A368: used alike 3/3 */
+/* d3d_hle.c:1084: 0x002BC618 -> 0x00227EA0: used alike 1/1 */
+/* d3d_hle.c:2390: 0x0006A24B is Orta's own game code */
+/* d3d_hle.c:2503: 0x0006A24B is Orta's own game code */
+/* d3d_hle.c:2504: 0x0006A4D6 is Orta's own game code */
+/* d3d_hle.c:2661: 0x000688E3 is Orta's own game code */
+/* d3d_hle.c:2937: 0x004EB1EC -> 0x0098D99C: used alike 4/4 */
+/* dsound_hle.c:490: 0x002CCFD0 -> 0x00237C70: used alike 2/2 */
+/* dsound_hle.c:491: 0x002DE590 -> 0x00249230: used alike 1/1 */
+/* dsound_hle.c:773: 0x002CB022 is Orta's own game code */
+/* dsound_hle.c:773: 0x002CB022 is Orta's own game code */
+/* dsound_hle.c:1341: 0x000687E9 is Orta's own game code */
+/* dsound_hle.c:1407: 0x0032DD9C -> 0x007B704C: used alike 2/2 */
 /* input_hle.c:48: 0x003067CC -> 0x0027164C: used alike 2/2 */
 /* input_hle.c:50: 0x00472030 is Orta's own game code */
 /* input_hle.c:52: 0x0041A13C is Orta's own game code */
