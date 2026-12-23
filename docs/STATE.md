@@ -1,6 +1,6 @@
 # Current state
 
-v0.1.21 (beta, Windows and Linux/Steam Deck; Android a preview, `android/`): Panzer Dragoon Orta plays
+v0.1.22 (beta, Windows and Linux/Steam Deck; Android a preview, `android/`): Panzer Dragoon Orta plays
 through all ten episodes and the ending, with music, movies, saves, bosses
 and Pandora's Box, the original Panzer Dragoon included. Changes are
 listed in `CHANGELOG.md`.
@@ -114,7 +114,8 @@ offsets and the nearest game function (`sub_XXXXXXXX`), no symbols needed.
    image's chain (measured on Orta's image) and its reverb in C
    (src/audio/xreverb.c) on DirectSound's own conversion, which in Orta
    converts once (GunValkyrie's twice), and DirectSound's Doppler
-   (0x002C53D5; in use, and matches Emusyne in the opening cutscene). Up to 12
+   (0x002C53D5; in use, and matches Emusyne in the opening cutscene).
+   Deferred 3D settings wait for the commit (v0.1.22). Up to 12
    machine-gun copies at once are the game's own. To check by ear on the
    owner's machine.
 7. The original Panzer Dragoon (Pandora's Box, `pd1.xbe`): a second

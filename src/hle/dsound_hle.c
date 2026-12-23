@@ -409,10 +409,10 @@ void sub_002C2494(void)
  * stereo 3D buffers are panned), on 5.1 shared between the front and back
  * speaker pairs as DirectSound does. With 3D sound off: an equal-power pan,
  * on Headphones a model head, on 5.1 a pan around the four corners. No cones
- * (Orta sets cones of 360 degrees). Doppler as DirectSound has it (below). Positions
- * are in the world, the listener moving with the player; enemy gunfire is
- * played at the shooter, within the minimum distance of the player, so at
- * full volume. */
+ * (Orta sets cones of 360 degrees). Doppler as DirectSound has it (below).
+ * Positions are in the world, the listener moving with the player; enemy
+ * gunfire is played at the shooter, within the minimum distance of the
+ * player, so at full volume. */
 
 static float fget(uint32_t va)
 {
