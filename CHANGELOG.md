@@ -16,6 +16,10 @@
 
 ### Changed
 
+- Movies are filtered smoothly (bilinear) when Resolution is above 1x,
+  instead of showing each of their pixels as a hard square, and are no
+  longer drawn half a pixel up and to the left. Not the original Panzer
+  Dragoon's movies yet.
 - From xboxrecomp v0.17-v0.19 (upstream fixes taken as patches): a lock
   the game takes with a "try" is now really let go (it could stay held
   for good); files only read use Windows' disk cache (fewer stalls while

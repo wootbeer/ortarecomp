@@ -366,6 +366,10 @@ virtual addresses in the USA `default.xbe`.
   quad (0x0006A0A8). We show the picture's rectangle alone, its size from
   the .sfd's sequence header and placed through the quad's texture
   coordinates, when nothing but a fade is drawn over it.
+- The player (0x000688F0) sets point sampling for the picture (display
+  object method +0x158, 0x0027CCC0: mode 0 point, others linear) and its
+  quad (built by 0x00068270) has half a pixel taken off each corner. We
+  draw it bilinear and half a pixel back (`smooth_movie`).
 - 5.1 soundtracks (opening_bs, ins1_bs, ins2_bs .aix): CRI routes one
   stereo buffer per stream (front to mixbin 0, back to 4, centre/LFE to 2)
   as the movie starts. Nothing marks the movie's end, and in play with 5.1

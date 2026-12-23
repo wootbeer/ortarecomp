@@ -1403,6 +1403,21 @@ static void mark_movie(uint32_t fvf, uint32_t base, uint32_t stride, uint32_t fi
         pdo_gfx_mark_movie(x0, y0, x1, y0 + (x1 - x0) * 9.0f / 16.0f);
 }
 
+/* The movie's picture, filtered smoothly. The game asks for point sampling
+ * (0x00068917), the same thing on the console, which shows it texel for
+ * pixel; drawn at a higher internal resolution it made every texel a hard
+ * square. Bilinear needs the quad where the console has it: the game takes
+ * half a pixel off its corners (0x000684F2) for D3D's pixel centres at
+ * whole numbers, ours are at halves, so every sample would fall between two
+ * texels and blur. Half a pixel back puts them on the texels' centres: at 1x
+ * the picture is the movie's own pixels. */
+static void smooth_movie(pdo_draw *d)
+{
+    d->tex[0].mag_filter = d->tex[0].min_filter = 2;    /* D3DTEXF_LINEAR */
+    d->viewport[0] += 0.5f;
+    d->viewport[1] += 0.5f;
+}
+
 static void fill_draw_state(pdo_draw *d, bool pretransformed)
 {
     int rtw, rth;
@@ -2641,8 +2656,10 @@ static void submit_draw(uint32_t type, uint32_t base, uint32_t stride, uint32_t 
         }
     }
     fill_draw_state(&d, pre);
-    if (d.caller[0] == PROG_VA(0x000688E3u, 0) && pre && count >= 2 && stride >= 8)
+    if (d.caller[0] == PROG_VA(0x000688E3u, 0) && pre && count >= 2 && stride >= 8) {
         mark_movie(st.vshader, base, stride, first, count);
+        smooth_movie(&d);
+    }
     {   /* PDO_CAPTURE=frame: the render-state table around fog, once. */
         static long long cap = -2;
         if (cap == -2)
