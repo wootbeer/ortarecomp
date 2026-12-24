@@ -286,6 +286,7 @@ typedef struct frame_data {
     bool progs_new, gamma_new;
     uint8_t gamma[256 * 4];
     Uint64 stamp;           /* when it was handed over */
+    bool barred;            /* pdo_gfx_mark_barred: the thin black bars are round its view */
     bool movie;             /* pdo_gfx_mark_movie: the movie's picture, x0 y0 x1 y1 */
     float movie_rect[4];
     bool movie_layered;     /* pd1: the picture is command movie_cmd or the next, among layers */
@@ -472,6 +473,7 @@ static void reset_frame(frame_data *f)
     f->on_gpu = false;
     f->vout_done = false;
     f->movie = false;
+    f->barred = false;
 }
 
 /* The game thread records into pool[0] first. */
@@ -571,6 +573,12 @@ void pdo_gfx_draw(const pdo_draw *d, const pdo_vertex *v, uint32_t nv,
 void pdo_gfx_set_draw_source(const void *src)
 {
     draw_src = (uintptr_t)src;
+}
+
+void pdo_gfx_mark_barred(void)
+{
+    RECORDING();
+    F->barred = true;
 }
 
 void pdo_gfx_mark_movie(float x0, float y0, float x1, float y1, bool layered)
@@ -690,6 +698,7 @@ static bool movie_only(const frame_data *f, float r[4], float cap[4], bool *has_
  * game has moved on to recording the next frame. */
 static bool shown_movie, shown_cap;
 static bool movie_frame;        /* the frame is a movie's (shown_movie, before 3D turns it off) */
+static bool barred_frame;       /* the frame has the thin bars Display > Black bars: Zoom puts off the window */
 static float shown_movie_rect[4], shown_cap_rect[4];
 
 int32_t pdo_gfx_vsh_program(const uint32_t *code, uint32_t count)
@@ -6092,12 +6101,13 @@ static void present_to_window(SDL_GPUCommandBuffer *cmd)
             vp.x = SDL_floorf((sw - vp.w) / 2);
             vp.y = SDL_floorf((sh - vp.h) / 2);
         }
-        if (!movie_frame && st->zoom_bars && pdo_program_active() == PDO_PROGRAM_ORTA) {
+        if (barred_frame && st->zoom_bars) {
             /* Display > Black bars: Orta draws 16 of 480 lines of black
              * above and below its view in play (its scene is rendered 360
              * of 384 lines tall), nothing under them: the picture zoomed
              * about its middle by 480/448 puts them off the window, and as
-             * much off the sides (the HUD sits inside that). Not movies. */
+             * much off the sides (the HUD sits inside that). Only frames that
+             * have the bars and are not a menu's (pdo_gfx_mark_barred). */
             float zb = 480.0f / 448.0f, cx = vp.x + vp.w / 2, cy = vp.y + vp.h / 2;
             vp.w = SDL_floorf(vp.w * zb);
             vp.h = SDL_floorf(vp.h * zb);
@@ -7928,6 +7938,17 @@ static void draw_frame_main(frame_data *f, frame_data *prev, float t)
     blend = t;
     shown_movie = movie_only(f, shown_movie_rect, shown_cap_rect, &shown_cap);
     movie_frame = shown_movie;
+    barred_frame = f->barred && !movie_frame;
+    {   /* The log says when Black bars: Zoom starts and stops zooming. */
+        static bool was;
+        static int n;
+        bool now = barred_frame && pdo_settings_get()->zoom_bars;
+        if (now != was && n < 40) {
+            n++;
+            SDL_Log("gfx: Black bars: Zoom %s", now ? "on (the game's view)" : "off (a menu, a movie or paused)");
+        }
+        was = now;
+    }
     if (pdo_settings_get()->stereo != PDO_STEREO_OFF)
         shown_movie = false;    /* 3D: a movie as the game frames it, flat in each eye (stereo_pass) */
     if (f->gamma_new) {

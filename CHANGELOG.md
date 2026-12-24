@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Display > Black bars: Zoom now zooms only the game's own view, in play and
+  in its real-time cutscenes. It also cut the edges off the menus, the pause
+  menu and some moments of the movies.
+- Building from source: generating the code again and building stopped with
+  "multiple definition of sub_002C37F2" (v0.1.22's source only, not its
+  downloads).
+
 ## v0.1.22 (beta)
 
 ### Added

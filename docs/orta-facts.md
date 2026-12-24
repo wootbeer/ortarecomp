@@ -408,6 +408,13 @@ returning into 0x002B848E), so it is part of the scene picture. In play
 the game also draws 16-line black bars at the top and bottom (0x0006A0A8,
 as for movie fades); the scene under them is not rendered (its viewport
 is 0,12 512x360 of the 384-line target).
+The bars belong to that view, not to every frame: the frame's draw
+(0x00011A10) finishes it in 0x0004DEC0 (which draws the bars) only while
+0x0044782C is set and 0x00447828 is not 4 (0x0004A760). 0x0004A6C0 sets it
+as a stage starts (0x00028CF0) and in the event players (scenes 87 and 90),
+0x0004A730 clears it on leaving; menus, title and movies are drawn
+straight to the screen. 0x0047BE3C points to the pause menu while it is
+open (made by 0x001B4200, freed by 0x001B5C00).
 Handing the display object a new value mid-game (from Swap) switches the
 view at once; query 15's answer is read once, so 4:3 and widescreen do not
 switch until the next start.

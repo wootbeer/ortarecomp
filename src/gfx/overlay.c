@@ -1199,7 +1199,7 @@ static const char *help_of(int item)
         return pdo_widescreen_needs_restart() ? "Restart now (below) applies it." : "Wider shows more to the sides.";
     case ITEM_FIT:    return "Bars, stretched or zoomed.";
     case ITEM_HUD:    return "21:9: HUD centered or at edges.";
-    case ITEM_BARS:   return "Zoom 7% past the game's top and bottom bars.";
+    case ITEM_BARS:   return "In play, zoom 7% past top and bottom bars.";
     case ITEM_MOVIES: {
         static const char *helps[PDO_MOVIE_COUNT] = { "As the game frames it.", "The whole film, its own shape.",
                                                       "Film stretched to the window.", "Film fills; edges cut off." };

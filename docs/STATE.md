@@ -149,7 +149,8 @@ offsets and the nearest game function (`sub_XXXXXXXX`), no symbols needed.
    pd1 stays flat (no depth); the owner chose not to fake it.
 10. Aspect 16:10 (issue 59; the 16:9 mode narrowed, HUD sprites widened
    about their edge in `hud_squeeze`) and Display > Black bars: Zoom
-   (issue 61; the window pass zooms 480/448 past the game's 16-line bars;
+   (issue 61; the window pass zooms 480/448 past the game's 16-line bars,
+   only on frames of the 3D view with no pause menu, `sub_0004DEC0_enter`;
    a taller view was judged to risk pop-in at the edges). Both on main.
    Issue 60, no dragon on a Mali-G57: its logs show all three background
    makers stuck (35 s and more) on the interpreters' pipelines, the
