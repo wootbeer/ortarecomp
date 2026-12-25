@@ -24,6 +24,10 @@
   still reach the game.
 - Started with no sound device (a TV or Bluetooth speaker still off), the
   game stayed silent. The sound now comes on when there is one.
+- 3D side by side and VR: each eye's picture is placed in the middle of its
+  own half of the window. With bars at the sides (4:3 in a wide window) the
+  two were pushed towards the middle and did not line up. The menu is drawn
+  once for each eye instead of across both.
 
 ## v0.1.22 (beta)
 

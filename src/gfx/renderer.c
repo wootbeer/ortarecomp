@@ -4803,8 +4803,9 @@ static bool stereo_conv(SDL_GPUCommandBuffer *cmd, SDL_GPUTextureSamplerBinding 
     return true;
 }
 
-/* output -> stereo_src -> (the eyes) -> output. */
-static void stereo_pass(SDL_GPUCommandBuffer *cmd, int mode)
+/* output -> stereo_src -> (the eyes) -> output. True when output holds two
+ * pictures now, an eye's in each half. */
+static bool stereo_pass(SDL_GPUCommandBuffer *cmd, int mode)
 {
     static const float seps[5] = { 0.008f, 0.014f, 0.02f, 0.027f, 0.035f };
     static const float convs[3] = { 0.5f, 1.0f, 2.0f };
@@ -4816,7 +4817,7 @@ static void stereo_pass(SDL_GPUCommandBuffer *cmd, int mode)
     bool have;
 
     if (!stereo_textures() || !output)
-        return;
+        return false;
     if (!stereo_pipeline) {
         SDL_GPUColorTargetDescription cd;
         SDL_GPUGraphicsPipelineCreateInfo pi;
@@ -4834,7 +4835,7 @@ static void stereo_pass(SDL_GPUCommandBuffer *cmd, int mode)
         if (!stereo_pipeline) {
             SDL_Log("gfx: no 3D (%s)", SDL_GetError());
             stereo_failed = true;
-            return;
+            return false;
         }
         SDL_Log("gfx: 3D on (%s)", mode == PDO_STEREO_SBS ? "side by side"
                 : mode == PDO_STEREO_VR ? "side by side, VR" : "red/cyan");
@@ -4885,12 +4886,13 @@ static void stereo_pass(SDL_GPUCommandBuffer *cmd, int mode)
     ct.store_op = SDL_GPU_STOREOP_STORE;
     pass = SDL_BeginGPURenderPass(cmd, &ct, 1, NULL);
     if (!pass)
-        return;
+        return false;
     SDL_BindGPUGraphicsPipeline(pass, stereo_pipeline);
     SDL_BindGPUFragmentSamplers(pass, 0, tsb, 5);
     SDL_PushGPUFragmentUniformData(cmd, 0, u, sizeof u);
     SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
     SDL_EndGPURenderPass(pass);
+    return mode != PDO_STEREO_ANAGLYPH && !stereo_debug;
 }
 
 static void replay(SDL_GPUCommandBuffer *cmd)
@@ -5817,6 +5819,11 @@ static void capture_steps(void)
 /* Escape gave the mouse back to the desktop (pdo_gfx_pump_events). */
 static bool mouse_released;
 
+/* What output holds: PDO_STEREO_SBS or _VR, an eye's picture in each half,
+ * or PDO_STEREO_OFF, one picture. As it was drawn, not as the setting is:
+ * the frame stays while the menu over it changes that. */
+static int output_eyes;
+
 /* The game's picture in the window (swapchain pixels) and its size in the
  * game's pixels, from the last presented frame. */
 static SDL_GPUViewport game_vp;
@@ -6034,7 +6041,18 @@ static void present_to_window(SDL_GPUCommandBuffer *cmd)
         fitv.x = SDL_floorf((sw - fitv.w) / 2);
         fitv.y = SDL_floorf((sh - fitv.h) / 2);
         fitv.max_depth = 1.0f;
-        pdo_overlay_set_rect(fitv.x, fitv.y, fitv.w, fitv.h);    /* the menu's clicks and taps */
+        if (output_eyes) {
+            /* The menu once for each eye, in its half as the picture is:
+             * half as wide, and for VR half as high too. */
+            fitv.x = fitv.x / 2;
+            fitv.w = fitv.w / 2;
+            if (output_eyes == PDO_STEREO_VR) {
+                fitv.y += fitv.h / 4;
+                fitv.h = fitv.h / 2;
+            }
+        }
+        /* the menu's clicks and taps */
+        pdo_overlay_set_rect(fitv.x, fitv.y, fitv.w, fitv.h, output_eyes ? (float)(sw / 2) : 0);
         SDL_zero(vp);
         if (shown_movie && st->movie_fit != PDO_MOVIE_ORIGINAL) {
             memcpy(mr, shown_movie_rect, sizeof mr);
@@ -6132,13 +6150,32 @@ static void present_to_window(SDL_GPUCommandBuffer *cmd)
         SDL_GPUTextureSamplerBinding tsb = { output, linear };
         float params[4] = { st->soft_filter ? 1.0f : 0.0f, 1.0f / (float)frame_h, st->fxaa && st->msaa == 1 ? 1.0f : 0.0f, 0 };
         SDL_Rect all = { 0, 0, (int)sw, (int)sh };
-        SDL_SetGPUViewport(pass, &vp);
-        if (psc.w > 0 && psc.h > 0)
-            SDL_SetGPUScissor(pass, &psc);
         SDL_BindGPUGraphicsPipeline(pass, screen_pipeline);
         SDL_BindGPUFragmentSamplers(pass, 0, &tsb, 1);
         SDL_PushGPUFragmentUniformData(cmd, 0, params, sizeof params);
-        SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+        if (output_eyes) {
+            /* Each eye's picture in its own half of the window, which the
+             * screen or viewer shows that eye over its whole width: placed
+             * there as one picture would be in the window, squeezed to
+             * half. Placed as one, any bars at the sides (or a zoom) put
+             * the two eyes' pictures in different places. */
+            for (int e = 0; e < 2; e++) {
+                SDL_GPUViewport ev = vp;
+                SDL_Rect half = { e * (int)(sw / 2), 0, (int)(sw / 2), (int)sh };
+                ev.x = (float)half.x + vp.x / 2 - (float)e * vp.w / 2;
+                SDL_Rect in = { (int)SDL_floorf(ev.x + (float)e * vp.w / 2), 0, (int)SDL_ceilf(vp.w / 2), (int)sh };
+                if (!SDL_GetRectIntersection(&half, &in, &in))
+                    continue;
+                SDL_SetGPUViewport(pass, &ev);
+                SDL_SetGPUScissor(pass, &in);
+                SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+            }
+        } else {
+            SDL_SetGPUViewport(pass, &vp);
+            if (psc.w > 0 && psc.h > 0)
+                SDL_SetGPUScissor(pass, &psc);
+            SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+        }
         SDL_SetGPUScissor(pass, &all);
         if (cap_draw) {
             SDL_SetGPUViewport(pass, &cvp);
@@ -6153,11 +6190,14 @@ static void present_to_window(SDL_GPUCommandBuffer *cmd)
     if (img && overlay_tex && overlay_pipeline) {
         SDL_GPUTextureSamplerBinding tsb = { overlay_tex, linear };
         float params[4] = { 0, 0, 0, 0 };
-        SDL_SetGPUViewport(pass, &fitv);
         SDL_BindGPUGraphicsPipeline(pass, overlay_pipeline);
         SDL_BindGPUFragmentSamplers(pass, 0, &tsb, 1);
         SDL_PushGPUFragmentUniformData(cmd, 0, params, sizeof params);
-        SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+        for (int e = 0; e < (output_eyes ? 2 : 1); e++) {
+            SDL_SetGPUViewport(pass, &fitv);
+            SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+            fitv.x += (float)(sw / 2);
+        }
     }
     SDL_EndGPURenderPass(pass);
     ls_drawn = ls_draw;
@@ -8004,8 +8044,7 @@ static void draw_frame_main(frame_data *f, frame_data *prev, float t)
         present_pass(cmd);
         {
             int sm = stereo_mode();
-            if (sm)
-                stereo_pass(cmd, sm);
+            output_eyes = sm && stereo_pass(cmd, sm) ? sm : PDO_STEREO_OFF;
         }
         prof_cut(&cmd, 2);
         prof_frame = false;

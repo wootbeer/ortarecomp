@@ -115,6 +115,8 @@ offsets and the nearest game function (`sub_XXXXXXXX`), no symbols needed.
    (src/audio/xreverb.c) on DirectSound's own conversion, which in Orta
    converts once (GunValkyrie's twice), and DirectSound's Doppler
    (0x002C53D5; in use, and matches Emusyne in the opening cutscene).
+   With no device at the start a pacer mixes silently and the main thread
+   opens one that comes later (`pdo_mixer_poll`).
    Deferred 3D settings wait for the commit (v0.1.22). Up to 12
    machine-gun copies at once are the game's own. To check by ear on the
    owner's machine.
