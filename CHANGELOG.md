@@ -18,6 +18,8 @@
   saved to the settings file instead of counting for that run only.
 - A disc image or `game` folder put next to the program before the first
   launch is found again by itself. Only a start with `--boot` found it.
+- Windows: no log was written with the app in a folder with accents or
+  non-Latin letters in its path.
 
 ## v0.1.22 (beta)
 

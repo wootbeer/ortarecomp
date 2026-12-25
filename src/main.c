@@ -228,8 +228,13 @@ static void remove_running_marker(void)
 static bool open_log(const char *path, bool append)
 {
 #ifdef _WIN32
-    int fd = _open(path, _O_WRONLY | _O_CREAT | _O_APPEND | (append ? 0 : _O_TRUNC) | _O_BINARY,
-                   _S_IREAD | _S_IWRITE);
+    /* _wopen: _open takes the path in Windows' own code page, ours is UTF-8,
+     * and a folder with an accent in its name was not found. */
+    wchar_t wide[PDO_PATH_MAX];
+    int fd = -1;
+    if (MultiByteToWideChar(CP_UTF8, 0, path, -1, wide, PDO_PATH_MAX) > 0)
+        fd = _wopen(wide, _O_WRONLY | _O_CREAT | _O_APPEND | (append ? 0 : _O_TRUNC) | _O_BINARY,
+                    _S_IREAD | _S_IWRITE);
 #else
     int fd = open(path, O_WRONLY | O_CREAT | O_APPEND | (append ? 0 : O_TRUNC), 0644);
 #endif
