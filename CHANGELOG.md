@@ -14,6 +14,8 @@
   turned out unusable, or could not be moved into place, the working one was
   already deleted. It now stays until the new one is checked and in place.
 - `--lsfg-dll` on the command line cut paths off after 63 characters.
+- A setting given twice on the command line (say, once by a shortcut) was
+  saved to the settings file instead of counting for that run only.
 
 ## v0.1.22 (beta)
 
