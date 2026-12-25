@@ -231,6 +231,46 @@ static bool extract_cb(void *userdata, const char *relpath, bool is_dir, uint32_
     return true;
 }
 
+/* staging checked, then put in dst_dir's place. The game files already
+ * there are only moved aside until the new ones are in, so that whatever
+ * fails, a working copy stays: the one from before is put back. */
+static bool swap_in(const char *staging, const char *dst_dir, const char *iso_path,
+                    pdo_game_check *check, char *err, size_t err_len)
+{
+    char old[PDO_PATH_MAX], why[1024];
+    bool had;
+
+    if (!pdo_assets_check_dir(staging, check, why, sizeof why)) {
+        /* The folder it names is about to go: the image instead. */
+        const char *at = strstr(why, staging);
+        if (at)
+            snprintf(err, err_len, "%.*s%s%s", (int)(at - why), why, iso_path, at + strlen(staging));
+        else
+            snprintf(err, err_len, "%s", why);
+        return false;
+    }
+    if ((size_t)snprintf(old, sizeof old, "%s.old", dst_dir) >= sizeof old) {
+        snprintf(err, err_len, "the path of %s is too long", dst_dir);
+        return false;
+    }
+    had = SDL_GetPathInfo(dst_dir, NULL);
+    if (had) {
+        remove_tree(old);       /* left by a swap that was cut short, and dst_dir is there */
+        if (!SDL_RenamePath(dst_dir, old)) {
+            snprintf(err, err_len, "cannot replace the game files in %s: %s", dst_dir, SDL_GetError());
+            return false;
+        }
+    }
+    if (!SDL_RenamePath(staging, dst_dir)) {
+        snprintf(err, err_len, "cannot move the game into %s: %s", dst_dir, SDL_GetError());
+        if (had && !SDL_RenamePath(old, dst_dir))
+            SDL_Log("import: the game files from before are in %s (%s)", old, SDL_GetError());
+        return false;
+    }
+    remove_tree(old);
+    return true;
+}
+
 bool pdo_assets_import_iso(const char *iso_path, const char *dst_dir,
                            pdo_progress_fn progress, void *userdata,
                            pdo_game_check *check, char *err, size_t err_len)
@@ -294,12 +334,7 @@ bool pdo_assets_import_iso(const char *iso_path, const char *dst_dir,
     if (!pdo_xiso_walk(c.iso, extract_cb, &c, err, err_len) || c.failed)
         goto done;
 
-    remove_tree(dst_dir);
-    if (!SDL_RenamePath(staging, dst_dir)) {
-        snprintf(err, err_len, "cannot move the game into %s: %s", dst_dir, SDL_GetError());
-        goto done;
-    }
-    ok = pdo_assets_check_dir(dst_dir, check, err, err_len);
+    ok = swap_in(staging, dst_dir, iso_path, check, err, err_len);
 
 done:
     pdo_xiso_close(c.iso);

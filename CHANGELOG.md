@@ -10,6 +10,9 @@
 - Building from source: generating the code again and building stopped with
   "multiple definition of sub_002C37F2" (v0.1.22's source only, not its
   downloads).
+- Importing a disc image over game files already there: if the new copy
+  turned out unusable, or could not be moved into place, the working one was
+  already deleted. It now stays until the new one is checked and in place.
 
 ## v0.1.22 (beta)
 
