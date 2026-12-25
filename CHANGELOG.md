@@ -20,6 +20,8 @@
   launch is found again by itself. Only a start with `--boot` found it.
 - Windows: no log was written with the app in a folder with accents or
   non-Latin letters in its path.
+- With two controllers connected, the button that closed the menu could
+  still reach the game.
 
 ## v0.1.22 (beta)
 

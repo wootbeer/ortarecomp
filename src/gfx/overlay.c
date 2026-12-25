@@ -160,7 +160,8 @@ enum { CTL_MOUSE = PDO_IN_COUNT, CTL_MSPEED, CTL_DUAL, CTL_RESET, CTL_BACK, CTL_
 #define CTL_GAP 0.5f        /* between the buttons and the lines after them */
 static bool controls, capture;
 
-static bool open_, dirty = true, swallow;
+static bool open_, dirty = true;
+static uint32_t swallow;       /* the ports (bits) still held since the menu closed */
 static int selected;
 static bool start_held, back_held;
 static SDL_Surface *image;
@@ -222,7 +223,7 @@ static void set_open(bool on)
         controls = capture = false;
     }
     else {
-        swallow = true;
+        swallow = ~0u;
         pdo_settings_save();
         pdo_settings_log();
     }
@@ -850,13 +851,13 @@ bool pdo_overlay_visible(void)
     return open_ || pdo_settings_get()->show_fps || building;
 }
 
-bool pdo_overlay_blocks_input(bool any_pressed)
+bool pdo_overlay_blocks_input(int port, bool any_pressed)
 {
     if (open_)
         return true;
-    if (swallow && any_pressed)
+    if ((swallow >> port & 1) && any_pressed)
         return true;
-    swallow = false;
+    swallow &= ~(1u << port);
     return false;
 }
 
