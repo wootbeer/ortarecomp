@@ -579,7 +579,7 @@ bool pdo_settings_known(const char *name)
 
 bool pdo_settings_set(const pdo_config *cfg, const char *name, const char *value)
 {
-    char key[40], *text, val[64];
+    char key[40], *text, val[PDO_PATH_MAX];
     pdo_config scratch = *cfg;
 
     if (n_overrides >= MAX_OVERRIDES || !setting_key(name, key, sizeof key))
@@ -591,8 +591,8 @@ bool pdo_settings_set(const pdo_config *cfg, const char *name, const char *value
             value = "speakers";
     }
     SDL_strlcpy(val, value, sizeof val);
-    if (SDL_strlen(val) > 2 && SDL_tolower((unsigned char)val[SDL_strlen(val) - 1]) == 'x')
-        val[SDL_strlen(val) - 1] = 0;   /* "4x" */
+    if (strcmp(key, "lsfg_dll") != 0 && strcmp(key, "gpu_driver") != 0 && SDL_strlen(val) > 2 && SDL_tolower((unsigned char)val[SDL_strlen(val) - 1]) == 'x')
+        val[SDL_strlen(val) - 1] = 0;   /* "4x", but not in a path or a folder's name */
 
     text = SDL_malloc(CONFIG_TEXT);
     if (!text)
