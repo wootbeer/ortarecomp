@@ -22,6 +22,8 @@
   non-Latin letters in its path.
 - With two controllers connected, the button that closed the menu could
   still reach the game.
+- Started with no sound device (a TV or Bluetooth speaker still off), the
+  game stayed silent. The sound now comes on when there is one.
 
 ## v0.1.22 (beta)
 

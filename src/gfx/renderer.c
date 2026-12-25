@@ -5863,6 +5863,7 @@ bool pdo_gfx_pump_events(void)
 
     if (window_thread && SDL_GetCurrentThreadID() != window_thread)
         return true;
+    pdo_mixer_poll();
     while (SDL_PollEvent(&ev)) {
         if (ev.type == SDL_EVENT_QUIT)
             keep_going = false;
