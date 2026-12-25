@@ -448,6 +448,7 @@ static bool run_launcher(pdo_config *cfg, pdo_game_check *check, bool *have_game
     const pdo_settings *st = pdo_settings_get();
     char shown[PDO_PATH_MAX];
     int choice = PDO_LAUNCH_NONE;
+    bool found = false;
 
     SDL_InitSubSystem(SDL_INIT_GAMEPAD);
     /* Android: always the whole screen (a window there keeps the system
@@ -466,6 +467,14 @@ static bool run_launcher(pdo_config *cfg, pdo_game_check *check, bool *have_game
     tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STREAMING, PDO_OVERLAY_W, PDO_OVERLAY_H);
     SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
 
+    /* A first start with a disc image or a game folder next to the program
+     * (or in the data folder): straight to the game files, which takes it. */
+    if (!*have_game && !cfg->game_dir[0]) {
+        char path[PDO_PATH_MAX];
+        bool is_iso;
+        found = pdo_assets_autodetect(path, sizeof path, &is_iso);
+    }
+
     for (;;) {
         const char *base = cfg->game_dir[0] ? SDL_strrchr(cfg->game_dir, '/') : NULL;
         const char *base2 = cfg->game_dir[0] ? SDL_strrchr(cfg->game_dir, '\\') : NULL;
@@ -473,7 +482,8 @@ static bool run_launcher(pdo_config *cfg, pdo_game_check *check, bool *have_game
             base = base2;
         SDL_strlcpy(shown, !cfg->game_dir[0] ? "none" : base && base[1] ? base + 1 : cfg->game_dir, sizeof shown);
         pdo_launcher_begin(shown, *have_game);
-        choice = PDO_LAUNCH_NONE;
+        choice = found ? PDO_LAUNCH_PICK : PDO_LAUNCH_NONE;
+        found = false;
         while (choice == PDO_LAUNCH_NONE) {
             SDL_Event ev;
             bool changed;

@@ -16,6 +16,8 @@
 - `--lsfg-dll` on the command line cut paths off after 63 characters.
 - A setting given twice on the command line (say, once by a shortcut) was
   saved to the settings file instead of counting for that run only.
+- A disc image or `game` folder put next to the program before the first
+  launch is found again by itself. Only a start with `--boot` found it.
 
 ## v0.1.22 (beta)
 
