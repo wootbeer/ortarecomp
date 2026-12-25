@@ -13,6 +13,8 @@
 - Importing a disc image over game files already there: if the new copy
   turned out unusable, or could not be moved into place, the working one was
   already deleted. It now stays until the new one is checked and in place.
+- A disc image kept inside the app's own `game` folder was deleted by its
+  own import. The import now says to move it out first.
 - `--lsfg-dll` on the command line cut paths off after 63 characters.
 - A setting given twice on the command line (say, once by a shortcut) was
   saved to the settings file instead of counting for that run only.
