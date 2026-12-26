@@ -103,7 +103,9 @@ offsets and the nearest game function (`sub_XXXXXXXX`), no symbols needed.
    on the RP6 with Turnip, 4x with 4x MSAA holds 60 fps, and interpolation
    at 120 Hz mostly holds 120 (the vertex pre-pass, PDO_VOUT). Lossless Scaling
    was tried and taken out (too slow on Adreno). The game file picker now
-   draws in the launcher's window. Released with v0.1.13 (a preview). Next: which of the
+   draws in the launcher's window. In the background the game is held as the
+   menu holds it (renderer.c background_watch; a lost window: patches/SDL/0004;
+   to confirm on the RP6). Released with v0.1.13 (a preview). Next: which of the
    Android renderer work helps on PC (setups' own fragment shaders,
    background pipelines, the CPU stand-in), and later Concept of Love.
 6. Sound: the mixbins' -6 dB headroom, the reverb send by distance and
