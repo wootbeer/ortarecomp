@@ -27,6 +27,8 @@
 - With two controllers connected, the button that closed the menu could
   still reach the game.
 - Android: coming back to the app during play could crash it.
+- Android: the game pauses while the app is in the background and goes on
+  where it was when you come back. It used to run on out of sight.
 - Started with no sound device (a TV or Bluetooth speaker still off), the
   game stayed silent. The sound now comes on when there is one.
 - 3D side by side and VR: each eye's picture is placed in the middle of its
