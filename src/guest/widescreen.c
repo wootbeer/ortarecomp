@@ -71,6 +71,19 @@ void sub_00281330(void)
     }
 }
 
+/* XGetVideoFlags: bit 0, a widescreen TV (the dashboard's setting). Besides
+ * CreateDevice, the movie player asks it (0x00068270): on such a TV a 16:9
+ * film is drawn over all 480 lines, anamorphic like the rest, and its
+ * subtitles are on the picture; else at its own 360, with bars. */
+extern void sub_0022CFF1_gen(void);
+void sub_0022CFF1(void)
+{
+    sub_0022CFF1_gen();
+    g_eax &= ~1u;
+    if (set_up ? active : pdo_settings_get()->aspect != PDO_ASPECT_4_3)
+        g_eax |= 1;
+}
+
 /* Sets the view's aspect value and hands it to the display object (method
  * +0x208, this and the value, which pops its arguments; 0x0003D184), which
  * sets the camera's projection; 0x00044380 and 0x000671E0 read the value

@@ -576,6 +576,18 @@ void pdo_gfx_set_draw_source(const void *src)
     draw_src = (uintptr_t)src;
 }
 
+/* The console's video output gives each pixel of a 640x480 picture 10/11 of
+ * a square's width on a 4:3 TV (and of a 4:3 one's on a 16:9 TV) when the
+ * game asks for it: 640 of the 704 across the screen, black at the sides.
+ * Orta does, and draws for it: its camera takes the 10/11 into account and
+ * its round radar is 1.1 times as wide as high in the picture's pixels. */
+static bool tv_pixels;
+
+void pdo_gfx_set_tv_pixels(bool on)
+{
+    tv_pixels = on;
+}
+
 void pdo_gfx_mark_barred(void)
 {
     RECORDING();
@@ -699,7 +711,7 @@ static bool movie_only(const frame_data *f, float r[4], float cap[4], bool *has_
  * game has moved on to recording the next frame. */
 static bool shown_movie, shown_cap;
 static bool movie_frame;        /* the frame is a movie's (shown_movie, before 3D turns it off) */
-static bool barred_frame;       /* the frame has the thin bars Display > Black bars: Zoom puts off the window */
+static bool barred_frame;       /* the frame has the thin bars Display > Black bars: Removed puts off the window */
 static float shown_movie_rect[4], shown_cap_rect[4];
 
 int32_t pdo_gfx_vsh_program(const uint32_t *code, uint32_t count)
@@ -6031,7 +6043,9 @@ static void present_to_window(SDL_GPUCommandBuffer *cmd)
          * stretched to the window. */
         float aw = pdo_widescreen_active() ? frame_h * pdo_widescreen_ratio() : (float)frame_w;
         float kf = SDL_min((float)sw / aw, (float)sh / frame_h);
-        float kz = SDL_max((float)sw / aw, (float)sh / frame_h);
+        /* the picture's width on the TV's screen, over the screen's (tv_pixels) */
+        float tv = tv_pixels ? 10.0f / 11.0f : 1.0f;
+        float kz = SDL_max((float)sw / (st->zoom_bars ? aw : aw * tv), (float)sh / frame_h);
         /* Zoom is for Orta, whose widescreen modes fill most of a wide
          * window: pd1 is 4:3 only, and zoomed to a 21:9 window it lost
          * 40% of its height (its menus with it). It keeps bars. */
@@ -6058,10 +6072,11 @@ static void present_to_window(SDL_GPUCommandBuffer *cmd)
         SDL_zero(vp);
         if (shown_movie && st->movie_fit != PDO_MOVIE_ORIGINAL) {
             memcpy(mr, shown_movie_rect, sizeof mr);
-            /* A movie: its picture (square pixels in the 4:3 frame, in
-             * either aspect mode) placed by the Movies setting, the frame
+            /* A movie: its picture (square pixels in the 4:3 frame; in the
+             * widescreen mode 4/3 as wide, the frame being anamorphic) placed by the Movies setting, the frame
              * around it -- its black bars -- off the window or black. */
-            float rw = mr[2] - mr[0], rh = mr[3] - mr[1];
+            float px = pdo_widescreen_active() ? 4.0f / 3.0f : 1.0f;
+            float rw = (mr[2] - mr[0]) * px, rh = mr[3] - mr[1];
             float kx = SDL_min((float)sw / rw, (float)sh / rh), ky;
             if (st->movie_fit == PDO_MOVIE_ZOOM)
                 kx = SDL_max((float)sw / rw, (float)sh / rh);
@@ -6070,30 +6085,29 @@ static void present_to_window(SDL_GPUCommandBuffer *cmd)
                 kx = (float)sw / rw;
                 ky = (float)sh / rh;
             }
-            vp.w = SDL_floorf(frame_w * kx);
+            vp.w = SDL_floorf(frame_w * px * kx);
             vp.h = SDL_floorf(frame_h * ky);
-            vp.x = SDL_floorf(((float)sw - rw * kx) / 2 - mr[0] * kx);
+            vp.x = SDL_floorf(((float)sw - rw * kx) / 2 - mr[0] * px * kx);
             vp.y = SDL_floorf(((float)sh - rh * ky) / 2 - mr[1] * ky);
             if (shown_cap && caption_pipeline) {
-                /* The caption (subtitles outside the picture) over the
-                 * picture's bottom, at the picture's scale or smaller to
-                 * fit the window's width, centred, a little above the
-                 * bottom of the picture or of the window. */
+                /* The caption (subtitles outside the picture) where the
+                 * console shows it, at its size: the place it has in the
+                 * game's frame, whatever is done with the picture. */
                 const float *cr = shown_cap_rect;
-                float cw = cr[2] - cr[0], ch = cr[3] - cr[1];
-                float kc = SDL_min(SDL_min(kx, ky), (float)sw / cw);
-                float bottom = SDL_min((float)sh, ((float)sh + rh * ky) / 2) - 0.03f * (float)sh;
-                float tx = SDL_floorf(((float)sw - cw * kc) / 2), ty = SDL_floorf(bottom - ch * kc);
+                float cw = SDL_floorf(aw * kf * tv), ch = SDL_floorf(frame_h * kf);
+                float tx, ty;
                 SDL_zero(cvp);
-                cvp.w = SDL_floorf(frame_w * kc);
-                cvp.h = SDL_floorf(frame_h * kc);
-                cvp.x = tx - SDL_floorf(cr[0] * kc);
-                cvp.y = ty - SDL_floorf(cr[1] * kc);
+                cvp.w = cw;
+                cvp.h = ch;
+                cvp.x = SDL_floorf(((float)sw - cw) / 2);
+                cvp.y = SDL_floorf(((float)sh - ch) / 2);
                 cvp.max_depth = 1.0f;
-                csc.x = (int)tx;
-                csc.y = (int)SDL_max(ty, 0.0f);
-                csc.w = (int)SDL_ceilf(cw * kc);
-                csc.h = (int)SDL_ceilf(ch * kc);
+                tx = cvp.x + cr[0] * cw / (float)frame_w;
+                ty = cvp.y + cr[1] * ch / (float)frame_h;
+                csc.x = (int)SDL_max(SDL_floorf(tx), 0.0f);
+                csc.y = (int)SDL_max(SDL_floorf(ty), 0.0f);
+                csc.w = (int)SDL_ceilf((cr[2] - cr[0]) * cw / (float)frame_w);
+                csc.h = (int)SDL_ceilf((cr[3] - cr[1]) * ch / (float)frame_h);
                 cap_draw = csc.w > 0 && csc.h > 0;
             }
             /* The picture and no more: where the window is the taller of
@@ -6122,18 +6136,33 @@ static void present_to_window(SDL_GPUCommandBuffer *cmd)
             vp.x = SDL_floorf((sw - vp.w) / 2);
             vp.y = SDL_floorf((sh - vp.h) / 2);
         }
-        if (barred_frame && st->zoom_bars) {
-            /* Display > Black bars: Orta draws 16 of 480 lines of black
-             * above and below its view in play (its scene is rendered 360
-             * of 384 lines tall), nothing under them: the picture zoomed
-             * about its middle by 480/448 puts them off the window, and as
-             * much off the sides (the HUD sits inside that). Only frames that
-             * have the bars and are not a menu's (pdo_gfx_mark_barred). */
-            float zb = 480.0f / 448.0f, cx = vp.x + vp.w / 2, cy = vp.y + vp.h / 2;
-            vp.w = SDL_floorf(vp.w * zb);
-            vp.h = SDL_floorf(vp.h * zb);
-            vp.x = SDL_floorf(cx - vp.w / 2);
-            vp.y = SDL_floorf(cy - vp.h / 2);
+        /* Display > Black bars. vp is the TV's screen here. Original: as
+         * the console shows it, the picture 10/11 as wide as the screen
+         * (tv_pixels), its own bars left alone. Removed: Orta's view in
+         * play has 16 of 480 lines of black above and below it as well
+         * (its scene is rendered 360 of 384 lines tall), nothing under
+         * them; one even zoom by 11/10 about the middle, as a TV's
+         * overscan, puts them and the sides' off the window. 22 lines go
+         * above and below: the HUD sits inside that. Only frames that
+         * have the bars and are not a menu's (pdo_gfx_mark_barred): the
+         * others have black at the sides only, and are widened over it,
+         * so nothing of them is cut off. Window > Stretched fills the
+         * window across either way. A movie the Movies setting has placed
+         * is left alone. */
+        if (!(shown_movie && st->movie_fit != PDO_MOVIE_ORIGINAL)) {
+            float zx = 1.0f, zy = 1.0f, cx = vp.x + vp.w / 2, cy = vp.y + vp.h / 2;
+            if (!st->zoom_bars)
+                zx = st->fit == PDO_FIT_STRETCH ? 1.0f : tv;
+            else if (barred_frame && tv_pixels)
+                zy = 11.0f / 10.0f;
+            else if (barred_frame)
+                zx = zy = 480.0f / 448.0f;
+            if (zx != 1.0f || zy != 1.0f) {
+                vp.w = SDL_floorf(vp.w * zx);
+                vp.h = SDL_floorf(vp.h * zy);
+                vp.x = SDL_floorf(cx - vp.w / 2);
+                vp.y = SDL_floorf(cy - vp.h / 2);
+            }
         }
         vp.max_depth = 1.0f;
         game_vp = vp;                   /* where the pointer is on the picture (lightgun aim) */
@@ -7982,13 +8011,13 @@ static void draw_frame_main(frame_data *f, frame_data *prev, float t)
     shown_movie = movie_only(f, shown_movie_rect, shown_cap_rect, &shown_cap);
     movie_frame = shown_movie;
     barred_frame = f->barred && !movie_frame;
-    {   /* The log says when Black bars: Zoom starts and stops zooming. */
+    {   /* The log says when Black bars: Removed starts and stops zooming. */
         static bool was;
         static int n;
         bool now = barred_frame && pdo_settings_get()->zoom_bars;
         if (now != was && n < 40) {
             n++;
-            SDL_Log("gfx: Black bars: Zoom %s", now ? "on (the game's view)" : "off (a menu, a movie or paused)");
+            SDL_Log("gfx: Black bars removed: zoom %s", now ? "on (the game's view)" : "off (a menu, a movie or paused)");
         }
         was = now;
     }

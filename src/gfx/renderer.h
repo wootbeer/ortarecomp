@@ -321,6 +321,9 @@ void pdo_gfx_set_frame_time(uint64_t ns);
  * now. */
 uint64_t pdo_gfx_paused_ns(void);
 bool pdo_gfx_paused(void);
+/* The game asked for the TV's 10:11 pixels (D3DPRESENTFLAG_10X11PIXELASPECTRATIO):
+ * its picture is 10/11 of the screen's width. Before pdo_gfx_init. */
+void pdo_gfx_set_tv_pixels(bool on);
 /* Window events between frames (loading, movies): false when the window was
  * closed. */
 bool pdo_gfx_pump_events(void);

@@ -356,12 +356,19 @@ virtual addresses in the USA `default.xbe`.
 
 ## Movies
 
+- The quad's builder (0x00068270) asks XGetVideoFlags (0x0022CFF1): with
+  bit 0 (a widescreen TV), and for films played with a flag (0x0046D0A0),
+  the picture goes over all 480 lines, anamorphic; else at its own size,
+  with bars, as described next. `widescreen.c` sets the bit with the
+  widescreen modes (our kernel's value has it in the low word, where the
+  XDK does not look). The film text is laid out at line 414 in both: on
+  the console in 16:9 its baseline is at about line 445, on the picture.
 - The .sfd movies are MPEG; the opening's is 640 x 368 (640 x 360 shown,
   16:9). The game draws each picture as one screen-space quad (the draw
   returns to 0x000688E3), the decoded frames its texture with the picture
   at the top left: for the opening a 640 x 480 texture placed 56 lines
   down, so the 640 x 480 frame has 56-line black bars. It draws them the
-  same way in its 16:9 mode, where the anamorphic frame stretched them.
+  same way in its 16:9 mode for films without the flag.
   Pandora's Box has more movies (ALEL_ENDING, AZEL_opening, flash_azel,
   PDzewi_shortopening_snd, PDzwei_ending_snd, ins1_bs, ins2_bs), some
   smaller pictures; the original Panzer Dragoon's films are in P1Media
@@ -420,6 +427,16 @@ as a stage starts (0x00028CF0) and in the event players (scenes 87 and 90),
 0x0004A730 clears it on leaving; menus, title and movies are drawn
 straight to the screen. 0x0047BE3C points to the pause menu while it is
 open (made by 0x001B4200, freed by 0x001B5C00).
+The low byte of query 15 is 1 when CreateDevice was asked for the TV's
+10:11 pixels (D3DPRESENTFLAG_10X11PIXELASPECTRATIO, Flags at +40 of the
+present parameters), which the display object asks for when the console's
+TV standard (XGetVideoStandard, setting 0x103) is NTSC: the value is then
+0.909 (1.212 in 16:9), and 640 pixels are 10/11 of the screen's width.
+Measured on a console on a 16:9 TV: the picture 0.89-0.90 of the screen's
+width, centred, in play, cutscenes, menus and movies; the radar a circle;
+16 black lines above and below in play, about 65 and 77 in a cutscene, none
+in menus and movies. Our kernel left the setting at 0 (patch 0051), so the
+game took square pixels. pd1 asks for the 10:11 pixels too.
 Handing the display object a new value mid-game (from Swap) switches the
 view at once; query 15's answer is read once, so 4:3 and widescreen do not
 switch until the next start.

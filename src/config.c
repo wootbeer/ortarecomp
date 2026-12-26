@@ -662,7 +662,7 @@ void pdo_settings_log(void)
              s->anisotropy, s->bloom, s->frame_interp, s->gpu_vertex ? "GPU" : "CPU", s->gpu_fixed ? "GPU" : "CPU",
              pdo_aspect_name(s->aspect),
              s->aspect == PDO_ASPECT_21_9 ? (s->hud_edges ? " (HUD edges)" : " (HUD centered)") : "",
-             s->zoom_bars ? ", zoomed past the bars" : "",
+             s->zoom_bars ? ", black bars removed" : "",
              s->fps30 ? 30 : 60, s->save_slot,
              s->mouse_aim == PDO_MOUSE_OFF ? "off" : s->mouse_aim == PDO_MOUSE_LIGHTGUN ? "lightgun" : "relative",
              s->mouse_speed, s->dual_stick ? ", dual-stick" : "",

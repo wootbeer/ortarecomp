@@ -477,18 +477,18 @@
 /* cri_hle.c:142: 0x00485B28 -> 0x009F113C: 0x4 after 0x00485B24, used alike 2/2 */
 /* cri_hle.c:143: 0x00485B40 -> 0x009F1154: used alike 3/3 */
 /* d3d_hle.c:36: 0x002BD708 -> 0x00228F78: used alike 109/109 */
-/* d3d_hle.c:545: 0x002BD70C -> 0x00228F7C: used alike 1/1 */
-/* d3d_hle.c:609: 0x002BD918 -> 0x00229188: used alike 17/17 */
-/* d3d_hle.c:610: 0x002BD718 -> 0x00228F88: used alike 8/8 */
-/* d3d_hle.c:651: 0x00310BFC -> 0x006E7854: 0xE4 after 0x00310B18, used alike 2/2 */
-/* d3d_hle.c:883: 0x002AC080 -> 0x00219280: end of game code: the section after .text (Orta MMATRIX, pd1 D3D) */
-/* d3d_hle.c:1031: 0x002BEB08 -> 0x0022A368: used alike 3/3 */
-/* d3d_hle.c:1084: 0x002BC618 -> 0x00227EA0: used alike 1/1 */
-/* d3d_hle.c:2407: 0x0006A24B is Orta's own game code */
-/* d3d_hle.c:2520: 0x0006A24B is Orta's own game code */
-/* d3d_hle.c:2521: 0x0006A4D6 is Orta's own game code */
-/* d3d_hle.c:2678: 0x000688E3 is Orta's own game code */
-/* d3d_hle.c:2958: 0x004EB1EC -> 0x0098D99C: used alike 4/4 */
+/* d3d_hle.c:547: 0x002BD70C -> 0x00228F7C: used alike 1/1 */
+/* d3d_hle.c:611: 0x002BD918 -> 0x00229188: used alike 17/17 */
+/* d3d_hle.c:612: 0x002BD718 -> 0x00228F88: used alike 8/8 */
+/* d3d_hle.c:653: 0x00310BFC -> 0x006E7854: 0xE4 after 0x00310B18, used alike 2/2 */
+/* d3d_hle.c:885: 0x002AC080 -> 0x00219280: end of game code: the section after .text (Orta MMATRIX, pd1 D3D) */
+/* d3d_hle.c:1033: 0x002BEB08 -> 0x0022A368: used alike 3/3 */
+/* d3d_hle.c:1086: 0x002BC618 -> 0x00227EA0: used alike 1/1 */
+/* d3d_hle.c:2409: 0x0006A24B is Orta's own game code */
+/* d3d_hle.c:2524: 0x0006A24B is Orta's own game code */
+/* d3d_hle.c:2525: 0x0006A4D6 is Orta's own game code */
+/* d3d_hle.c:2683: 0x000688E3 is Orta's own game code */
+/* d3d_hle.c:2963: 0x004EB1EC -> 0x0098D99C: used alike 4/4 */
 /* dsound_hle.c:489: 0x002CCFD0 -> 0x00237C70: used alike 2/2 */
 /* dsound_hle.c:490: 0x002DE590 -> 0x00249230: used alike 1/1 */
 /* dsound_hle.c:826: 0x002CB022 is Orta's own game code */

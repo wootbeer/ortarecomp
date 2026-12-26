@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- The picture has the Xbox's own black borders by default, checked against
+  the console on a widescreen TV: thin ones at the sides everywhere, thin
+  ones above and below in play, and the letterbox of the real-time
+  cutscenes in 16:9 too, with the subtitles in it. The game draws for the
+  slightly narrower picture: before, everything was 10% too wide.
+- Display > Black bars: Zoom is now Removed and takes all of them away. In
+  play and cutscenes the picture is zoomed evenly past them, like a TV's
+  overscan; menus and movies are only widened to the sides, so nothing in
+  them is cut off.
+
+### Fixed
+
+- In the widescreen modes movies fill the height of the screen, as on the
+  console, with their subtitles low on the picture. They were drawn as on a
+  4:3 TV: smaller, with bars and the subtitles in the lower one.
+- With Movies at No bars, Stretch or Zoom, subtitles outside the picture
+  keep the height the console shows them at.
+
 ## v0.1.23 (beta)
 
 ### Fixed

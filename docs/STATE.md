@@ -10,7 +10,7 @@ History and detail: `docs/archive/state-to-v0.1.md` (to the release) and
 ## How it fits together
 
 - `tools/recomp.py`: the USA `default.xbe` -> `gen/` through xboxrecomp
-  v0.13.1 and patches 0001-0050 (`patches/xboxrecomp/`), with seeds for
+  v0.13.1 and patches 0001-0051 (`patches/xboxrecomp/`), with seeds for
   functions the sweep misses (`tools/pdo_seeds.json`; every failed indirect
   call seen in play is seeded). 39 lifter jumps still go to stubs, all from
   data decoded as code.
@@ -43,8 +43,8 @@ History and detail: `docs/archive/state-to-v0.1.md` (to the release) and
   <-> wide at the next start. In `d3d_hle.c` the HUD routine's sprites are
   squeezed back (`hud_squeeze`; HUD Edges sends corner pieces to the
   sides, but not with the cutscene bars or 20 frames of a full-screen
-  backdrop, `hud_menu`: lightning flashes last 11-14) and the cutscene
-  bars are dropped (`cutscene_bars`). The log says when Edges stops and
+  backdrop, `hud_menu`: lightning flashes last 11-14) and at 21:9 the
+  cutscene bars are dropped (`cutscene_bars`). The log says when Edges stops and
   why, and what became of the bars. Fit Zoom crops the HUD with the rest.
   Rumble is passed through (XInputSetState).
 - Lossless Scaling frame generation (experimental): `lib/lsfg` (lsfg-vk and
@@ -152,10 +152,12 @@ offsets and the nearest game function (`sub_XXXXXXXX`), no symbols needed.
    (`stereo_hud`). `PDO_STEREO_DEBUG=1`: flat parts magenta, depth gray.
    pd1 stays flat (no depth); the owner chose not to fake it.
 10. Aspect 16:10 (issue 59; the 16:9 mode narrowed, HUD sprites widened
-   about their edge in `hud_squeeze`) and Display > Black bars: Zoom
-   (issue 61; the window pass zooms 480/448 past the game's 16-line bars,
-   only on frames of the 3D view with no pause menu, `sub_0004DEC0_enter`;
-   a taller view was judged to risk pop-in at the edges). Both on main.
+   about their edge in `hud_squeeze`) and Display > Black bars:
+   Original is the console's picture (10/11 of the screen's width,
+   `tv_pixels`; patch 0051; cutscene letterbox up to 16:9), Removed zooms
+   play and cutscenes 11/10 (`sub_0004DEC0_enter` marks them) and only
+   widens menus and movies. Measured against photos of a console; not yet
+   seen in the real game on the owner's PC.
    Issue 60, no dragon on a Mali-G57: its logs show all three background
    makers stuck (35 s and more) on the interpreters' pipelines, the
    dragon's draws waiting behind. Now fs_wait on Mali from the start, and
