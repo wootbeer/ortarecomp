@@ -375,6 +375,11 @@ virtual addresses in the USA `default.xbe`.
   object method +0x158, 0x0027CCC0: mode 0 point, others linear) and its
   quad (built by 0x00068270) has half a pixel taken off each corner. We
   draw it bilinear and half a pixel back (`smooth_movie`).
+- Some movies have text drawn over them, timed in seconds (tables at
+  0x003CDB88, 8 bytes each by language x 13 + movie: a lead-in and a list of
+  message, start, end; -1 ends it). The time is rdtsc since the movie began
+  (0x001AF5F0, read through 0x00291930), not the movie's own: a hold is
+  taken off it (`src/guest/movie_text.c`).
 - 5.1 soundtracks (opening_bs, ins1_bs, ins2_bs .aix): CRI routes one
   stereo buffer per stream (front to mixbin 0, back to 4, centre/LFE to 2)
   as the movie starts. Nothing marks the movie's end, and in play with 5.1
