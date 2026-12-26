@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- CHD disc images made with `chdman createcd` are read too, not only those
+  made with `createdvd`.
 - Display > Black bars: Zoom now zooms only the game's own view, in play and
   in its real-time cutscenes. It also cut the edges off the menus, the pause
   menu and some moments of the movies.
