@@ -26,6 +26,7 @@
   non-Latin letters in its path.
 - With two controllers connected, the button that closed the menu could
   still reach the game.
+- Android: coming back to the app during play could crash it.
 - Started with no sound device (a TV or Bluetooth speaker still off), the
   game stayed silent. The sound now comes on when there is one.
 - 3D side by side and VR: each eye's picture is placed in the middle of its
