@@ -1,42 +1,42 @@
 # Changelog
 
-## Unreleased
+## v0.1.23 (beta)
 
 ### Fixed
 
-- CHD disc images made with `chdman createcd` are read too, not only those
-  made with `createdvd`.
+- Android: coming back to the app during play could crash it.
+- Android: the game pauses while the app is in the background and goes on
+  where it was when you come back. It used to run on out of sight.
 - Display > Black bars: Zoom now zooms only the game's own view, in play and
   in its real-time cutscenes. It also cut the edges off the menus, the pause
   menu and some moments of the movies.
-- Building from source: generating the code again and building stopped with
-  "multiple definition of sub_002C37F2" (v0.1.22's source only, not its
-  downloads).
+- The text over some movies came too early, or not at all, after the options
+  menu had been open during the movie.
+- 3D side by side and VR: each eye's picture is placed in the middle of its
+  own half of the window. With bars at the sides (4:3 in a wide window) the
+  two were pushed towards the middle and did not line up. The menu is drawn
+  once for each eye instead of across both.
+- Started with no sound device (a TV or Bluetooth speaker still off), the
+  game stayed silent. The sound now comes on when there is one.
+- With two controllers connected, the button that closed the menu could
+  still reach the game.
+- CHD disc images made with `chdman createcd` are read too, not only those
+  made with `createdvd`.
 - Importing a disc image over game files already there: if the new copy
   turned out unusable, or could not be moved into place, the working one was
   already deleted. It now stays until the new one is checked and in place.
 - A disc image kept inside the app's own `game` folder was deleted by its
   own import. The import now says to move it out first.
-- `--lsfg-dll` on the command line cut paths off after 63 characters.
-- A setting given twice on the command line (say, once by a shortcut) was
-  saved to the settings file instead of counting for that run only.
 - A disc image or `game` folder put next to the program before the first
   launch is found again by itself. Only a start with `--boot` found it.
+- A setting given twice on the command line (say, once by a shortcut) was
+  saved to the settings file instead of counting for that run only.
+- `--lsfg-dll` on the command line cut paths off after 63 characters.
 - Windows: no log was written with the app in a folder with accents or
   non-Latin letters in its path.
-- With two controllers connected, the button that closed the menu could
-  still reach the game.
-- Android: coming back to the app during play could crash it.
-- Android: the game pauses while the app is in the background and goes on
-  where it was when you come back. It used to run on out of sight.
-- The text over some movies came too early, or not at all, after the options
-  menu had been open during the movie.
-- Started with no sound device (a TV or Bluetooth speaker still off), the
-  game stayed silent. The sound now comes on when there is one.
-- 3D side by side and VR: each eye's picture is placed in the middle of its
-  own half of the window. With bars at the sides (4:3 in a wide window) the
-  two were pushed towards the middle and did not line up. The menu is drawn
-  once for each eye instead of across both.
+- Building from source: generating the code again and building stopped with
+  "multiple definition of sub_002C37F2" (v0.1.22's source only, not its
+  downloads).
 
 ## v0.1.22 (beta)
 
