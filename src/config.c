@@ -579,10 +579,17 @@ bool pdo_settings_known(const char *name)
 
 bool pdo_settings_set(const pdo_config *cfg, const char *name, const char *value)
 {
-    char key[40], *text, val[64];
+    char key[40], *text, val[PDO_PATH_MAX];
     pdo_config scratch = *cfg;
+    int at = 0;
 
-    if (n_overrides >= MAX_OVERRIDES || !setting_key(name, key, sizeof key))
+    if (!setting_key(name, key, sizeof key))
+        return false;
+    /* Given twice, the last counts, and the file's line stays the one from
+     * before the first: the setting's own entry again. */
+    while (at < n_overrides && strcmp(overrides[at].key, key) != 0)
+        at++;
+    if (at >= MAX_OVERRIDES)
         return false;
     if (strcmp(key, "audio_3d") == 0) {     /* the values the menu shows, too */
         if (strcmp(value, "5.1") == 0)
@@ -591,8 +598,9 @@ bool pdo_settings_set(const pdo_config *cfg, const char *name, const char *value
             value = "speakers";
     }
     SDL_strlcpy(val, value, sizeof val);
-    if (SDL_strlen(val) > 2 && SDL_tolower((unsigned char)val[SDL_strlen(val) - 1]) == 'x')
-        val[SDL_strlen(val) - 1] = 0;   /* "4x" */
+    if (strcmp(key, "lsfg_dll") != 0 && strcmp(key, "gpu_driver") != 0 && SDL_strlen(val) > 2 &&
+        SDL_tolower((unsigned char)val[SDL_strlen(val) - 1]) == 'x')
+        val[SDL_strlen(val) - 1] = 0;   /* "4x", but not in a path or a folder's name */
 
     text = SDL_malloc(CONFIG_TEXT);
     if (!text)
@@ -601,16 +609,18 @@ bool pdo_settings_set(const pdo_config *cfg, const char *name, const char *value
         SDL_free(text);
         return false;
     }
-    line_of(text, key, overrides[n_overrides].before, sizeof overrides[n_overrides].before);
-    if (!overrides[n_overrides].before[0] || !load_setting(&scratch, key, val)) {
+    if (at == n_overrides)
+        line_of(text, key, overrides[at].before, sizeof overrides[at].before);
+    if (!overrides[at].before[0] || !load_setting(&scratch, key, val)) {
         SDL_free(text);
         return false;               /* no such setting */
     }
     config_text(cfg, text, CONFIG_TEXT);
-    line_of(text, key, overrides[n_overrides].after, sizeof overrides[n_overrides].after);
-    SDL_strlcpy(overrides[n_overrides].key, key, sizeof overrides[n_overrides].key);
-    SDL_Log("settings: %s from the command line (this run only)", overrides[n_overrides].after);
-    n_overrides++;
+    line_of(text, key, overrides[at].after, sizeof overrides[at].after);
+    SDL_strlcpy(overrides[at].key, key, sizeof overrides[at].key);
+    SDL_Log("settings: %s from the command line (this run only)", overrides[at].after);
+    if (at == n_overrides)
+        n_overrides++;
     SDL_free(text);
     return true;
 }
@@ -630,7 +640,7 @@ bool pdo_settings_arg_changed(const char *name)
     SDL_zero(none);
     if (config_text(&none, text, CONFIG_TEXT) >= 0) {
         line_of(text, key, line, sizeof line);
-        for (int i = 0; i < n_overrides; i++)       /* given twice, the last counts */
+        for (int i = 0; i < n_overrides; i++)
             if (strcmp(overrides[i].key, key) == 0)
                 changed = strcmp(overrides[i].after, line) != 0;
     }

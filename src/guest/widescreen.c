@@ -26,6 +26,7 @@
 
 #include "recomp_types.h"
 #include "config.h"
+#include "gfx/renderer.h"
 
 static bool active;     /* the game was told widescreen, at its setup */
 static bool set_up;     /* its display setup has run: 4:3 or widescreen is fixed from here */
@@ -141,4 +142,20 @@ void pdo_widescreen_frame(void)
     if (!set_up || !active || want == PDO_ASPECT_4_3 || want == view_aspect)
         return;
     apply_view_aspect(want);
+}
+
+/* The end of the game's 3D view, when a frame has one: the view, drawn
+ * 360 of 384 lines tall in a target of its own, is put on the screen and
+ * 16 lines of black drawn above and below it. The frame's draw (0x00011A10)
+ * comes here only while that view is on (0x0004A760): 0x0004A6C0 turns it
+ * on as an episode or sub scenario starts (and for the two players of
+ * event cutscenes, scenes 87-92), 0x0004A730 off as it is left. The title,
+ * the menus, the results and the movies draw without it. The pause menu
+ * (0x0047BE3C, its object while it is open) is drawn over the view. */
+#define PAUSE_MENU 0x0047BE3Cu
+
+void sub_0004DEC0_enter(void)
+{
+    if (!MEM32(PAUSE_MENU))
+        pdo_gfx_mark_barred();
 }

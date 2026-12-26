@@ -160,6 +160,11 @@ void pdo_gfx_set_draw_source(const void *src);
  * full-screen layers; its words are in the layers, below the picture. */
 void pdo_gfx_mark_movie(float x0, float y0, float x1, float y1, bool layered);
 
+/* This frame is the game's own view in play with its thin black bars above
+ * and below (src/guest/widescreen.c), not a menu or a movie: the one kind
+ * Display > Black bars: Zoom zooms. */
+void pdo_gfx_mark_barred(void);
+
 /* D3DCLEAR_* flags: TARGET 0xF0, ZBUFFER 0x01, STENCIL 0x02. color is a
  * D3DCOLOR (ARGB). */
 void pdo_gfx_clear(uint32_t flags, uint32_t color, float z, uint32_t stencil);

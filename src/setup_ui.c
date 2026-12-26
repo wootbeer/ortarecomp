@@ -199,13 +199,17 @@ bool pdo_setup_run(pdo_config *cfg, pdo_game_check *check, SDL_Window *window, S
     SDL_strlcpy(title, u.window ? SDL_GetWindowTitle(u.window) : WINDOW_TITLE, sizeof title);
     draw(&u, -1);
 
-    /* Files found on their own only on a first start: from the launcher
-     * the player asked to choose, and the search would find the files
-     * already in use (the app's game folder) and return at once. */
-    if (!u.borrowed) {
+    /* Files found on their own: not from the launcher with files chosen
+     * before, where the player asked for others, and the search would find
+     * the ones already in use (the app's game folder) and return at once.
+     * And from the launcher once, as an image that did not work would be
+     * tried again before every choice. */
+    static bool searched;
+    if (!u.borrowed || (!cfg->game_dir[0] && !searched)) {
         char found[PDO_PATH_MAX], err[1024] = "";
         bool is_iso;
 
+        searched = true;
         if (pdo_assets_autodetect(found, sizeof found, &is_iso)) {
             SDL_Log("setup: found %s", found);
             if (is_iso) {

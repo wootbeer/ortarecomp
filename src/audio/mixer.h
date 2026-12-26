@@ -64,6 +64,9 @@ typedef struct pdo_voice_desc {
 
 bool pdo_mixer_init(void);
 void pdo_mixer_shutdown(void);
+/* The main thread, once a frame: with no output device at the start, looks for
+ * one now and then and opens it. */
+void pdo_mixer_poll(void);
 /* Hold every voice (silence, no cursor moves) while the options overlay is open. */
 void pdo_mixer_set_paused(bool on);
 /* The output setting changed (Stereo, Headphones, 5.1): reopens the device

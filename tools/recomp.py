@@ -414,8 +414,15 @@ def collect_overrides(path):
             if name.endswith(".c"):
                 with open(os.path.join(src, "hle", name), encoding="utf-8") as f:
                     parts.append(map_hle_source(f.read(), hooks, name))
+    text = "\n".join(parts)
+    # The recompiler reads a definition only with nothing but its brace after
+    # it: with a comment there the function was generated as well as ours,
+    # which only the linker noticed.
+    bad = re.findall(r"^void (sub_[0-9A-F]{8}\w*)\(void\)[ \t]*/[/*]", text, re.M)
+    if bad:
+        sys.exit("a comment follows the definition of " + ", ".join(bad) + ": put it on the line above")
     with open(path, "w", encoding="utf-8") as f:
-        f.write("\n".join(parts))
+        f.write(text)
 
 
 def hle_hook_map():

@@ -160,7 +160,8 @@ enum { CTL_MOUSE = PDO_IN_COUNT, CTL_MSPEED, CTL_DUAL, CTL_RESET, CTL_BACK, CTL_
 #define CTL_GAP 0.5f        /* between the buttons and the lines after them */
 static bool controls, capture;
 
-static bool open_, dirty = true, swallow;
+static bool open_, dirty = true;
+static uint32_t swallow;       /* the ports (bits) still held since the menu closed */
 static int selected;
 static bool start_held, back_held;
 static SDL_Surface *image;
@@ -222,7 +223,7 @@ static void set_open(bool on)
         controls = capture = false;
     }
     else {
-        swallow = true;
+        swallow = ~0u;
         pdo_settings_save();
         pdo_settings_log();
     }
@@ -646,16 +647,17 @@ static bool building;       /* shaders are being made: a note in a corner while 
 /* Clicks and taps (src/gfx/overlay.h, pdo_overlay_set_rect): where the
  * layer is in the window, the size of a character cell on it, and where
  * draw_menu last put the panel and its lines, in cells. */
-static float shown_x, shown_y, shown_w, shown_h;
+static float shown_x, shown_y, shown_w, shown_h, shown_again;
 static float cell_w = 16.0f, cell_h = 16.0f;    /* SCALE * CHAR, narrower in widescreen */
 static float menu_x0, menu_y0, menu_w, menu_h, menu_step;
 
-void pdo_overlay_set_rect(float x, float y, float w, float h)
+void pdo_overlay_set_rect(float x, float y, float w, float h, float again)
 {
     shown_x = x;
     shown_y = y;
     shown_w = w;
     shown_h = h;
+    shown_again = again;
 }
 
 static float value_of(int item, char *v, size_t n);
@@ -709,7 +711,10 @@ static void click(SDL_WindowID id, float x, float y, bool touch)
 
     if (shown_w <= 0 || shown_h <= 0)
         return;
-    x = (x * d - shown_x) / shown_w * PDO_OVERLAY_W;
+    x *= d;
+    if (shown_again > 0 && x >= shown_again)
+        x -= shown_again;           /* on the right eye's */
+    x = (x - shown_x) / shown_w * PDO_OVERLAY_W;
     y = (y * d - shown_y) / shown_h * PDO_OVERLAY_H;
     col = x / cell_w;
     row = y / cell_h;
@@ -850,13 +855,13 @@ bool pdo_overlay_visible(void)
     return open_ || pdo_settings_get()->show_fps || building;
 }
 
-bool pdo_overlay_blocks_input(bool any_pressed)
+bool pdo_overlay_blocks_input(int port, bool any_pressed)
 {
     if (open_)
         return true;
-    if (swallow && any_pressed)
+    if ((swallow >> port & 1) && any_pressed)
         return true;
-    swallow = false;
+    swallow &= ~(1u << port);
     return false;
 }
 
@@ -1199,7 +1204,7 @@ static const char *help_of(int item)
         return pdo_widescreen_needs_restart() ? "Restart now (below) applies it." : "Wider shows more to the sides.";
     case ITEM_FIT:    return "Bars, stretched or zoomed.";
     case ITEM_HUD:    return "21:9: HUD centered or at edges.";
-    case ITEM_BARS:   return "Zoom 7% past the game's top and bottom bars.";
+    case ITEM_BARS:   return "In play, zoom 7% past top and bottom bars.";
     case ITEM_MOVIES: {
         static const char *helps[PDO_MOVIE_COUNT] = { "As the game frames it.", "The whole film, its own shape.",
                                                       "Film stretched to the window.", "Film fills; edges cut off." };

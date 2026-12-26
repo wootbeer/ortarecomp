@@ -99,11 +99,12 @@ static bool frame_stale;
  * PDO_MSAA_RESOLVE_ONLY=1 (Android: debug.ortarecomp.msaa_resolve_only). */
 static bool msaa_resolve_only;
 static void prof_start(void);         /* the GPU profile, if asked for */
-static volatile bool paused;        /* the overlay menu holds the game */
+static bool SDLCALL background_watch(void *unused, SDL_Event *ev);
+static volatile bool paused;        /* the overlay menu, or the app in the background, holds the game */
 /* The overlay's holds, for the vblank clock (d3d_hle.c) to stop with the
  * game: when the current one began (ms, | 1 so never 0; 0: none), and the
  * ones before, in all. */
-/* Time the menu held the game, taken off the game's vblank clock. Read and
+/* Time the game was held, taken off the game's vblank clock. Read and
  * written under pause_lock, so a reader never sees a start that is after
  * its own "now" (once a -1 ms that wrapped to 49 days and sent the clock to
  * before vblank 0, which hung the game's Swap for good) nor a pause counted
@@ -286,6 +287,7 @@ typedef struct frame_data {
     bool progs_new, gamma_new;
     uint8_t gamma[256 * 4];
     Uint64 stamp;           /* when it was handed over */
+    bool barred;            /* pdo_gfx_mark_barred: the thin black bars are round its view */
     bool movie;             /* pdo_gfx_mark_movie: the movie's picture, x0 y0 x1 y1 */
     float movie_rect[4];
     bool movie_layered;     /* pd1: the picture is command movie_cmd or the next, among layers */
@@ -472,6 +474,7 @@ static void reset_frame(frame_data *f)
     f->on_gpu = false;
     f->vout_done = false;
     f->movie = false;
+    f->barred = false;
 }
 
 /* The game thread records into pool[0] first. */
@@ -571,6 +574,12 @@ void pdo_gfx_draw(const pdo_draw *d, const pdo_vertex *v, uint32_t nv,
 void pdo_gfx_set_draw_source(const void *src)
 {
     draw_src = (uintptr_t)src;
+}
+
+void pdo_gfx_mark_barred(void)
+{
+    RECORDING();
+    F->barred = true;
 }
 
 void pdo_gfx_mark_movie(float x0, float y0, float x1, float y1, bool layered)
@@ -690,6 +699,7 @@ static bool movie_only(const frame_data *f, float r[4], float cap[4], bool *has_
  * game has moved on to recording the next frame. */
 static bool shown_movie, shown_cap;
 static bool movie_frame;        /* the frame is a movie's (shown_movie, before 3D turns it off) */
+static bool barred_frame;       /* the frame has the thin bars Display > Black bars: Zoom puts off the window */
 static float shown_movie_rect[4], shown_cap_rect[4];
 
 int32_t pdo_gfx_vsh_program(const uint32_t *code, uint32_t count)
@@ -3083,6 +3093,7 @@ static bool init_here(int width, int height)
     vkcache_load();             /* before any pipeline is made */
 
     window_thread = SDL_GetCurrentThreadID();
+    SDL_AddEventWatch(background_watch, NULL);
     {   /* Where the window was last time (pdo_gfx_pump_events), if it fits
          * on a display still: else twice the game's size, centred. */
         const pdo_settings *st = pdo_settings_get();
@@ -4794,8 +4805,9 @@ static bool stereo_conv(SDL_GPUCommandBuffer *cmd, SDL_GPUTextureSamplerBinding 
     return true;
 }
 
-/* output -> stereo_src -> (the eyes) -> output. */
-static void stereo_pass(SDL_GPUCommandBuffer *cmd, int mode)
+/* output -> stereo_src -> (the eyes) -> output. True when output holds two
+ * pictures now, an eye's in each half. */
+static bool stereo_pass(SDL_GPUCommandBuffer *cmd, int mode)
 {
     static const float seps[5] = { 0.008f, 0.014f, 0.02f, 0.027f, 0.035f };
     static const float convs[3] = { 0.5f, 1.0f, 2.0f };
@@ -4807,7 +4819,7 @@ static void stereo_pass(SDL_GPUCommandBuffer *cmd, int mode)
     bool have;
 
     if (!stereo_textures() || !output)
-        return;
+        return false;
     if (!stereo_pipeline) {
         SDL_GPUColorTargetDescription cd;
         SDL_GPUGraphicsPipelineCreateInfo pi;
@@ -4825,7 +4837,7 @@ static void stereo_pass(SDL_GPUCommandBuffer *cmd, int mode)
         if (!stereo_pipeline) {
             SDL_Log("gfx: no 3D (%s)", SDL_GetError());
             stereo_failed = true;
-            return;
+            return false;
         }
         SDL_Log("gfx: 3D on (%s)", mode == PDO_STEREO_SBS ? "side by side"
                 : mode == PDO_STEREO_VR ? "side by side, VR" : "red/cyan");
@@ -4876,12 +4888,13 @@ static void stereo_pass(SDL_GPUCommandBuffer *cmd, int mode)
     ct.store_op = SDL_GPU_STOREOP_STORE;
     pass = SDL_BeginGPURenderPass(cmd, &ct, 1, NULL);
     if (!pass)
-        return;
+        return false;
     SDL_BindGPUGraphicsPipeline(pass, stereo_pipeline);
     SDL_BindGPUFragmentSamplers(pass, 0, tsb, 5);
     SDL_PushGPUFragmentUniformData(cmd, 0, u, sizeof u);
     SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
     SDL_EndGPURenderPass(pass);
+    return mode != PDO_STEREO_ANAGLYPH && !stereo_debug;
 }
 
 static void replay(SDL_GPUCommandBuffer *cmd)
@@ -5808,6 +5821,11 @@ static void capture_steps(void)
 /* Escape gave the mouse back to the desktop (pdo_gfx_pump_events). */
 static bool mouse_released;
 
+/* What output holds: PDO_STEREO_SBS or _VR, an eye's picture in each half,
+ * or PDO_STEREO_OFF, one picture. As it was drawn, not as the setting is:
+ * the frame stays while the menu over it changes that. */
+static int output_eyes;
+
 /* The game's picture in the window (swapchain pixels) and its size in the
  * game's pixels, from the last presented frame. */
 static SDL_GPUViewport game_vp;
@@ -5854,6 +5872,7 @@ bool pdo_gfx_pump_events(void)
 
     if (window_thread && SDL_GetCurrentThreadID() != window_thread)
         return true;
+    pdo_mixer_poll();
     while (SDL_PollEvent(&ev)) {
         if (ev.type == SDL_EVENT_QUIT)
             keep_going = false;
@@ -6024,7 +6043,18 @@ static void present_to_window(SDL_GPUCommandBuffer *cmd)
         fitv.x = SDL_floorf((sw - fitv.w) / 2);
         fitv.y = SDL_floorf((sh - fitv.h) / 2);
         fitv.max_depth = 1.0f;
-        pdo_overlay_set_rect(fitv.x, fitv.y, fitv.w, fitv.h);    /* the menu's clicks and taps */
+        if (output_eyes) {
+            /* The menu once for each eye, in its half as the picture is:
+             * half as wide, and for VR half as high too. */
+            fitv.x = fitv.x / 2;
+            fitv.w = fitv.w / 2;
+            if (output_eyes == PDO_STEREO_VR) {
+                fitv.y += fitv.h / 4;
+                fitv.h = fitv.h / 2;
+            }
+        }
+        /* the menu's clicks and taps */
+        pdo_overlay_set_rect(fitv.x, fitv.y, fitv.w, fitv.h, output_eyes ? (float)(sw / 2) : 0);
         SDL_zero(vp);
         if (shown_movie && st->movie_fit != PDO_MOVIE_ORIGINAL) {
             memcpy(mr, shown_movie_rect, sizeof mr);
@@ -6092,12 +6122,13 @@ static void present_to_window(SDL_GPUCommandBuffer *cmd)
             vp.x = SDL_floorf((sw - vp.w) / 2);
             vp.y = SDL_floorf((sh - vp.h) / 2);
         }
-        if (!movie_frame && st->zoom_bars && pdo_program_active() == PDO_PROGRAM_ORTA) {
+        if (barred_frame && st->zoom_bars) {
             /* Display > Black bars: Orta draws 16 of 480 lines of black
              * above and below its view in play (its scene is rendered 360
              * of 384 lines tall), nothing under them: the picture zoomed
              * about its middle by 480/448 puts them off the window, and as
-             * much off the sides (the HUD sits inside that). Not movies. */
+             * much off the sides (the HUD sits inside that). Only frames that
+             * have the bars and are not a menu's (pdo_gfx_mark_barred). */
             float zb = 480.0f / 448.0f, cx = vp.x + vp.w / 2, cy = vp.y + vp.h / 2;
             vp.w = SDL_floorf(vp.w * zb);
             vp.h = SDL_floorf(vp.h * zb);
@@ -6121,13 +6152,32 @@ static void present_to_window(SDL_GPUCommandBuffer *cmd)
         SDL_GPUTextureSamplerBinding tsb = { output, linear };
         float params[4] = { st->soft_filter ? 1.0f : 0.0f, 1.0f / (float)frame_h, st->fxaa && st->msaa == 1 ? 1.0f : 0.0f, 0 };
         SDL_Rect all = { 0, 0, (int)sw, (int)sh };
-        SDL_SetGPUViewport(pass, &vp);
-        if (psc.w > 0 && psc.h > 0)
-            SDL_SetGPUScissor(pass, &psc);
         SDL_BindGPUGraphicsPipeline(pass, screen_pipeline);
         SDL_BindGPUFragmentSamplers(pass, 0, &tsb, 1);
         SDL_PushGPUFragmentUniformData(cmd, 0, params, sizeof params);
-        SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+        if (output_eyes) {
+            /* Each eye's picture in its own half of the window, which the
+             * screen or viewer shows that eye over its whole width: placed
+             * there as one picture would be in the window, squeezed to
+             * half. Placed as one, any bars at the sides (or a zoom) put
+             * the two eyes' pictures in different places. */
+            for (int e = 0; e < 2; e++) {
+                SDL_GPUViewport ev = vp;
+                SDL_Rect half = { e * (int)(sw / 2), 0, (int)(sw / 2), (int)sh };
+                ev.x = (float)half.x + vp.x / 2 - (float)e * vp.w / 2;
+                SDL_Rect in = { (int)SDL_floorf(ev.x + (float)e * vp.w / 2), 0, (int)SDL_ceilf(vp.w / 2), (int)sh };
+                if (!SDL_GetRectIntersection(&half, &in, &in))
+                    continue;
+                SDL_SetGPUViewport(pass, &ev);
+                SDL_SetGPUScissor(pass, &in);
+                SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+            }
+        } else {
+            SDL_SetGPUViewport(pass, &vp);
+            if (psc.w > 0 && psc.h > 0)
+                SDL_SetGPUScissor(pass, &psc);
+            SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+        }
         SDL_SetGPUScissor(pass, &all);
         if (cap_draw) {
             SDL_SetGPUViewport(pass, &cvp);
@@ -6142,11 +6192,14 @@ static void present_to_window(SDL_GPUCommandBuffer *cmd)
     if (img && overlay_tex && overlay_pipeline) {
         SDL_GPUTextureSamplerBinding tsb = { overlay_tex, linear };
         float params[4] = { 0, 0, 0, 0 };
-        SDL_SetGPUViewport(pass, &fitv);
         SDL_BindGPUGraphicsPipeline(pass, overlay_pipeline);
         SDL_BindGPUFragmentSamplers(pass, 0, &tsb, 1);
         SDL_PushGPUFragmentUniformData(cmd, 0, params, sizeof params);
-        SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+        for (int e = 0; e < (output_eyes ? 2 : 1); e++) {
+            SDL_SetGPUViewport(pass, &fitv);
+            SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+            fitv.x += (float)(sw / 2);
+        }
     }
     SDL_EndGPURenderPass(pass);
     ls_drawn = ls_draw;
@@ -7928,6 +7981,17 @@ static void draw_frame_main(frame_data *f, frame_data *prev, float t)
     blend = t;
     shown_movie = movie_only(f, shown_movie_rect, shown_cap_rect, &shown_cap);
     movie_frame = shown_movie;
+    barred_frame = f->barred && !movie_frame;
+    {   /* The log says when Black bars: Zoom starts and stops zooming. */
+        static bool was;
+        static int n;
+        bool now = barred_frame && pdo_settings_get()->zoom_bars;
+        if (now != was && n < 40) {
+            n++;
+            SDL_Log("gfx: Black bars: Zoom %s", now ? "on (the game's view)" : "off (a menu, a movie or paused)");
+        }
+        was = now;
+    }
     if (pdo_settings_get()->stereo != PDO_STEREO_OFF)
         shown_movie = false;    /* 3D: a movie as the game frames it, flat in each eye (stereo_pass) */
     if (f->gamma_new) {
@@ -7982,8 +8046,7 @@ static void draw_frame_main(frame_data *f, frame_data *prev, float t)
         present_pass(cmd);
         {
             int sm = stereo_mode();
-            if (sm)
-                stereo_pass(cmd, sm);
+            output_eyes = sm && stereo_pass(cmd, sm) ? sm : PDO_STEREO_OFF;
         }
         prof_cut(&cmd, 2);
         prof_frame = false;
@@ -8053,9 +8116,9 @@ static void draw_frame(frame_data *f, frame_data *prev, float t)
     tls_drawing = false;
 }
 
-/* The options menu is open: the game waits at its next Swap and the sound
- * holds, while the last frame is shown with the menu over it. */
-static void hold_for_overlay(void)
+/* The game waits at its next Swap or vblank, its vblank clock stops and the
+ * sound holds, until release_game. */
+static void hold_game(void)
 {
     SDL_LockMutex(q_lock);
     paused = true;
@@ -8065,6 +8128,49 @@ static void hold_for_overlay(void)
     SDL_SetAtomicInt(&pause_on, 1);
     SDL_UnlockSpinlock(&pause_lock);
     pdo_mixer_set_paused(true);
+}
+
+static void release_game(void)
+{
+    pdo_mixer_set_paused(false);
+    SDL_LockSpinlock(&pause_lock);
+    paused_total_ns += SDL_GetTicksNS() - pause_start_ns;
+    SDL_SetAtomicInt(&pause_on, 0);
+    SDL_UnlockSpinlock(&pause_lock);
+    SDL_LockMutex(q_lock);
+    paused = false;
+    SDL_BroadcastCondition(q_cond);
+    SDL_UnlockMutex(q_lock);
+}
+
+/* The app in the background (Android): SDL stops the main thread inside its
+ * event pump until the app is back, but the game's own thread ran on without
+ * a picture. Held as the options menu holds it. SDL never queues these
+ * events, it only tells watchers, on the main thread: just before it stops
+ * and just after it goes on. With the menu open the game is held already and
+ * stays the menu's. Desktops never send them. */
+static bool SDLCALL background_watch(void *unused, SDL_Event *ev)
+{
+    static bool held;
+
+    (void)unused;
+    if (ev->type == SDL_EVENT_DID_ENTER_BACKGROUND && !held && !paused) {
+        held = true;
+        hold_game();
+        SDL_Log("gfx: in the background: the game is held");
+    } else if (ev->type == SDL_EVENT_DID_ENTER_FOREGROUND && held) {
+        held = false;
+        SDL_Log("gfx: back after %.1f s: the game goes on", (double)(SDL_GetTicksNS() - pause_start_ns) / 1e9);
+        release_game();
+    }
+    return true;
+}
+
+/* The options menu is open: the game is held, while the last frame is shown
+ * with the menu over it. */
+static void hold_for_overlay(void)
+{
+    hold_game();
     while (pdo_overlay_open()) {
         SDL_GPUCommandBuffer *cmd;
 
@@ -8081,15 +8187,7 @@ static void hold_for_overlay(void)
         if (!have_swapchain)
             SDL_Delay(16);
     }
-    pdo_mixer_set_paused(false);
-    SDL_LockSpinlock(&pause_lock);
-    paused_total_ns += SDL_GetTicksNS() - pause_start_ns;
-    SDL_SetAtomicInt(&pause_on, 0);
-    SDL_UnlockSpinlock(&pause_lock);
-    SDL_LockMutex(q_lock);
-    paused = false;
-    SDL_BroadcastCondition(q_cond);
-    SDL_UnlockMutex(q_lock);
+    release_game();
 }
 
 uint64_t pdo_gfx_paused_ns(void)

@@ -1262,7 +1262,8 @@ void sub_002C37D2(void)
     }
     RETURN(12, DS_OK);
 }
-void sub_002C37F2(void)                         /* SetConeAngles */
+/* SetConeAngles */
+void sub_002C37F2(void)
 {
     note_cone(ARG(1), ARG(2));
     RETURN(16, DS_OK);

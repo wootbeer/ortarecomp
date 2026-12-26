@@ -186,9 +186,11 @@ static LONG WINAPI crash_filter(EXCEPTION_POINTERS *ep)
     fflush(stderr);
     if (pdo_log_file[0]) {
         char msg[PDO_PATH_MAX + 256];
+        wchar_t wide[PDO_PATH_MAX + 256];   /* the path is UTF-8 */
         snprintf(msg, sizeof msg, "Orta Recomp crashed.\n\nThe details are in\n%s\n\n"
                  "Please attach that file when you report it.", pdo_log_file);
-        MessageBoxA(NULL, msg, "Orta Recomp", MB_OK | MB_ICONERROR | MB_TOPMOST);
+        if (MultiByteToWideChar(CP_UTF8, 0, msg, -1, wide, PDO_PATH_MAX + 256) > 0)
+            MessageBoxW(NULL, wide, L"Orta Recomp", MB_OK | MB_ICONERROR | MB_TOPMOST);
     }
     return EXCEPTION_CONTINUE_SEARCH;
 }

@@ -219,6 +219,11 @@ static bool out_mono;               /* 2 channels, both the mono fold */
 static bool xreverb_on;             /* the game's DSP image loaded: its reverb and chain */
 static SDL_Thread *pacer;
 static SDL_AtomicInt pacer_quit;
+static SDL_AtomicInt pacing;        /* the pacer runs (no device): pdo_mixer_poll has something to do */
+/* stream and pacer, which the game's thread (init, shutdown) and the main
+ * thread (the menu, the poll) change. Never taken by what mixes, so that it
+ * can be held while waiting for that to end; taken before lock. */
+static SDL_Mutex *out_lock;
 
 static SDL_IOStream *dump;
 static Uint64 dump_frames;
@@ -1086,6 +1091,62 @@ static SDL_AudioStream *open_output(void)
     return s;
 }
 
+/* With out_lock held. */
+static void start_pacer(void)
+{
+    SDL_SetAtomicInt(&pacer_quit, 0);
+    pacer = SDL_CreateThread(pacer_main, "pdo_audio", NULL);
+    SDL_SetAtomicInt(&pacing, pacer != NULL);
+}
+
+static void stop_pacer(void)
+{
+    if (!pacer)
+        return;
+    SDL_SetAtomicInt(&pacing, 0);
+    SDL_SetAtomicInt(&pacer_quit, 1);
+    SDL_WaitThread(pacer, NULL);
+    pacer = NULL;
+}
+
+/* A device that came after the start (headphones, a TV switched on, a
+ * Bluetooth speaker): the output opened then. An output already open goes to
+ * a new default device by itself (SDL). */
+void pdo_mixer_poll(void)
+{
+    static Uint64 next, wait = 2000;
+    Uint64 now;
+    int n = 0;
+
+    if (!SDL_GetAtomicInt(&pacing))
+        return;
+    now = SDL_GetTicks();
+    if (!next)
+        next = now + wait;
+    if (now < next)
+        return;
+    SDL_LockMutex(out_lock);
+    if (pacer) {
+        bool up = SDL_WasInit(SDL_INIT_AUDIO) || SDL_InitSubSystem(SDL_INIT_AUDIO);
+        if (up)
+            SDL_free(SDL_GetAudioPlaybackDevices(&n));
+        if (n > 0) {
+            stop_pacer();       /* first: both would mix at once */
+            stream = open_output();
+            if (!stream)
+                start_pacer();
+        }
+        /* A look at the devices costs nothing; an attempt that fails can
+         * hold up a frame, so the next one waits longer each time. */
+        if (stream || (up && n == 0))
+            wait = 2000;
+        else
+            wait = SDL_min(wait * 2, 60000);
+    }
+    SDL_UnlockMutex(out_lock);
+    next = SDL_GetTicks() + wait;
+}
+
 void pdo_mixer_apply_output(void)
 {
     int want = pdo_settings_get()->audio_out == PDO_AUDIO_SURROUND ? 6 : 2;
@@ -1104,12 +1165,16 @@ void pdo_mixer_apply_output(void)
         if (voices[i].used)
             update_gains(&voices[i]);
     SDL_UnlockMutex(lock);
-    if (!stream)
-        return;
-    SDL_DestroyAudioStream(stream);
-    stream = open_output();
-    if (!stream)
-        SDL_Log("audio: no output after the change (%s)", SDL_GetError());
+    SDL_LockMutex(out_lock);
+    if (stream) {
+        SDL_DestroyAudioStream(stream);
+        stream = open_output();
+        if (!stream) {
+            SDL_Log("audio: no output after the change (%s)", SDL_GetError());
+            start_pacer();
+        }
+    }
+    SDL_UnlockMutex(out_lock);
 }
 
 bool pdo_mixer_init(void)
@@ -1119,6 +1184,7 @@ bool pdo_mixer_init(void)
 
     if (lock)
         return true;
+    out_lock = SDL_CreateMutex();
     lock = SDL_CreateMutex();
     for (int k = 0; k <= 48; k++)
         att_nodes[k] = (uint32_t)floor(4095.0 * pow(10.0, -k / 20.0) + 0.5);
@@ -1141,26 +1207,26 @@ bool pdo_mixer_init(void)
             write_dump_header();
     }
 
+    SDL_LockMutex(out_lock);
     if (SDL_InitSubSystem(SDL_INIT_AUDIO))
         stream = open_output();
     if (!stream) {
         SDL_Log("audio: no output device (%s); mixing silently in real time", SDL_GetError());
-        pacer = SDL_CreateThread(pacer_main, "pdo_audio", NULL);
+        start_pacer();
     }
+    SDL_UnlockMutex(out_lock);
     return true;
 }
 
 void pdo_mixer_shutdown(void)
 {
+    SDL_LockMutex(out_lock);
     if (stream) {
         SDL_DestroyAudioStream(stream);
         stream = NULL;
     }
-    if (pacer) {
-        SDL_SetAtomicInt(&pacer_quit, 1);
-        SDL_WaitThread(pacer, NULL);
-        pacer = NULL;
-    }
+    stop_pacer();
+    SDL_UnlockMutex(out_lock);
     if (dump) {
         write_dump_header();
         SDL_CloseIO(dump);

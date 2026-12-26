@@ -228,8 +228,13 @@ static void remove_running_marker(void)
 static bool open_log(const char *path, bool append)
 {
 #ifdef _WIN32
-    int fd = _open(path, _O_WRONLY | _O_CREAT | _O_APPEND | (append ? 0 : _O_TRUNC) | _O_BINARY,
-                   _S_IREAD | _S_IWRITE);
+    /* _wopen: _open takes the path in Windows' own code page, ours is UTF-8,
+     * and a folder with an accent in its name was not found. */
+    wchar_t wide[PDO_PATH_MAX];
+    int fd = -1;
+    if (MultiByteToWideChar(CP_UTF8, 0, path, -1, wide, PDO_PATH_MAX) > 0)
+        fd = _wopen(wide, _O_WRONLY | _O_CREAT | _O_APPEND | (append ? 0 : _O_TRUNC) | _O_BINARY,
+                    _S_IREAD | _S_IWRITE);
 #else
     int fd = open(path, O_WRONLY | O_CREAT | O_APPEND | (append ? 0 : O_TRUNC), 0644);
 #endif
@@ -448,6 +453,7 @@ static bool run_launcher(pdo_config *cfg, pdo_game_check *check, bool *have_game
     const pdo_settings *st = pdo_settings_get();
     char shown[PDO_PATH_MAX];
     int choice = PDO_LAUNCH_NONE;
+    bool found = false;
 
     SDL_InitSubSystem(SDL_INIT_GAMEPAD);
     /* Android: always the whole screen (a window there keeps the system
@@ -466,6 +472,14 @@ static bool run_launcher(pdo_config *cfg, pdo_game_check *check, bool *have_game
     tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STREAMING, PDO_OVERLAY_W, PDO_OVERLAY_H);
     SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
 
+    /* A first start with a disc image or a game folder next to the program
+     * (or in the data folder): straight to the game files, which takes it. */
+    if (!*have_game && !cfg->game_dir[0]) {
+        char path[PDO_PATH_MAX];
+        bool is_iso;
+        found = pdo_assets_autodetect(path, sizeof path, &is_iso);
+    }
+
     for (;;) {
         const char *base = cfg->game_dir[0] ? SDL_strrchr(cfg->game_dir, '/') : NULL;
         const char *base2 = cfg->game_dir[0] ? SDL_strrchr(cfg->game_dir, '\\') : NULL;
@@ -473,7 +487,8 @@ static bool run_launcher(pdo_config *cfg, pdo_game_check *check, bool *have_game
             base = base2;
         SDL_strlcpy(shown, !cfg->game_dir[0] ? "none" : base && base[1] ? base + 1 : cfg->game_dir, sizeof shown);
         pdo_launcher_begin(shown, *have_game);
-        choice = PDO_LAUNCH_NONE;
+        choice = found ? PDO_LAUNCH_PICK : PDO_LAUNCH_NONE;
+        found = false;
         while (choice == PDO_LAUNCH_NONE) {
             SDL_Event ev;
             bool changed;
@@ -502,7 +517,7 @@ static bool run_launcher(pdo_config *cfg, pdo_game_check *check, bool *have_game
                                 PDO_OVERLAY_H * k };
                 SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_NEAREST);
                 SDL_RenderTexture(ren, tex, NULL, &r);
-                pdo_overlay_set_rect(r.x, r.y, r.w, r.h);       /* its clicks and taps */
+                pdo_overlay_set_rect(r.x, r.y, r.w, r.h, 0);       /* its clicks and taps */
             }
             SDL_RenderPresent(ren);
         }

@@ -70,7 +70,7 @@ Available for Windows, Linux / Steam Deck and Android (preview).
 You need Panzer Dragoon Orta (USA), either:
 
 - a disc image (`.iso`, `.xiso`, or a compressed `.chd` made with
-  `chdman createdvd`), or
+  `chdman createdvd` or `createcd`), or
 - a folder with the extracted game (`default.xbe` and the rest of the disc).
 
 default.xbe SHA-256:

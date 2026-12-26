@@ -103,7 +103,9 @@ offsets and the nearest game function (`sub_XXXXXXXX`), no symbols needed.
    on the RP6 with Turnip, 4x with 4x MSAA holds 60 fps, and interpolation
    at 120 Hz mostly holds 120 (the vertex pre-pass, PDO_VOUT). Lossless Scaling
    was tried and taken out (too slow on Adreno). The game file picker now
-   draws in the launcher's window. Released with v0.1.13 (a preview). Next: which of the
+   draws in the launcher's window. In the background the game is held as the
+   menu holds it (renderer.c background_watch; a lost window: patches/SDL/0004;
+   to confirm on the RP6). Released with v0.1.13 (a preview). Next: which of the
    Android renderer work helps on PC (setups' own fragment shaders,
    background pipelines, the CPU stand-in), and later Concept of Love.
 6. Sound: the mixbins' -6 dB headroom, the reverb send by distance and
@@ -115,6 +117,8 @@ offsets and the nearest game function (`sub_XXXXXXXX`), no symbols needed.
    (src/audio/xreverb.c) on DirectSound's own conversion, which in Orta
    converts once (GunValkyrie's twice), and DirectSound's Doppler
    (0x002C53D5; in use, and matches Emusyne in the opening cutscene).
+   With no device at the start a pacer mixes silently and the main thread
+   opens one that comes later (`pdo_mixer_poll`).
    Deferred 3D settings wait for the commit (v0.1.22). Up to 12
    machine-gun copies at once are the game's own. To check by ear on the
    owner's machine.
@@ -149,7 +153,8 @@ offsets and the nearest game function (`sub_XXXXXXXX`), no symbols needed.
    pd1 stays flat (no depth); the owner chose not to fake it.
 10. Aspect 16:10 (issue 59; the 16:9 mode narrowed, HUD sprites widened
    about their edge in `hud_squeeze`) and Display > Black bars: Zoom
-   (issue 61; the window pass zooms 480/448 past the game's 16-line bars;
+   (issue 61; the window pass zooms 480/448 past the game's 16-line bars,
+   only on frames of the 3D view with no pause menu, `sub_0004DEC0_enter`;
    a taller view was judged to risk pop-in at the edges). Both on main.
    Issue 60, no dragon on a Mali-G57: its logs show all three background
    makers stuck (35 s and more) on the interpreters' pipelines, the
