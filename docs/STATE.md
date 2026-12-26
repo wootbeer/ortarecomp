@@ -10,7 +10,7 @@ History and detail: `docs/archive/state-to-v0.1.md` (to the release) and
 ## How it fits together
 
 - `tools/recomp.py`: the USA `default.xbe` -> `gen/` through xboxrecomp
-  v0.13.1 and patches 0001-0051 (`patches/xboxrecomp/`), with seeds for
+  v0.13.1 and patches 0001-0052 (`patches/xboxrecomp/`), with seeds for
   functions the sweep misses (`tools/pdo_seeds.json`; every failed indirect
   call seen in play is seeded). 39 lifter jumps still go to stubs, all from
   data decoded as code.
@@ -93,11 +93,12 @@ offsets and the nearest game function (`sub_XXXXXXXX`), no symbols needed.
    `pipelines.vkcache` (Vulkan pipeline cache, `patches/SDL/0002`).
    Issue 10 (dirty disc at the episode 7 boss after a long session): heap
    overflow area (patch 0041), to confirm in a full play on Windows.
-4. Steam Deck movies at 20 fps (issue 11). On Windows the same was MSVC
-   leaving the huge generated functions (the movie decoder) unoptimised,
-   fixed with /d2OptimizeHugeFunctions (v0.1.6). The Deck builds with GCC,
-   which has no such limit: if it persists, F11 during a movie shows which
-   thread is busy.
+4. Movies at 15-20 fps on slow PCs (issues 11 and 80, an i3 at 2.3 GHz):
+   the lifted MMX/SSE operations were C loops that MSVC and the release's
+   GCC 11 (-O2) do not vectorise; the picture's colour conversion
+   (0x00254520, 0x00254A30) took 6-10 ms a frame here, 0.4 ms with
+   patch 0052 (SSE2 on x86-64; ARM keeps the loops). Results are bit for
+   bit the same. To confirm by both reporters.
 5. Android (`android/`, `android/PLAN.md`): touch controls, pd1, other
    GPUs' fallbacks and a custom GPU driver (Turnip, libadrenotools) are in;
    on the RP6 with Turnip, 4x with 4x MSAA holds 60 fps, and interpolation

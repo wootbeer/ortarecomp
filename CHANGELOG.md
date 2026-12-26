@@ -21,6 +21,11 @@
   4:3 TV: smaller, with bars and the subtitles in the lower one.
 - With Movies at No bars, Stretch or Zoom, subtitles outside the picture
   keep the height the console shows them at.
+- Movies could drop to 15-20 fps on slower computers (issue 80, and likely
+  the Steam Deck's, issue 11). The game's movie decoder and 3D math use the
+  Xbox CPU's instructions for several values at once; on a PC these now run
+  as such instead of value by value. Turning a movie picture into colours
+  takes about a twentieth of the time.
 
 ## v0.1.23 (beta)
 
