@@ -92,8 +92,9 @@ offsets and the nearest game function (`sub_XXXXXXXX`), no symbols needed.
    driver's work in `pipelines.vkcache`, `patches/SDL/0002`). An update
    that changes our shaders makes them again at the start (`setups.bin`,
    `shader_store.c`). A first start makes those of `shader_list.inc`,
-   from one recording of Orta's so far (16 programs, 137 pipelines; more
-   with `--shader-list NAME`, then `tools/shader_list.py`; none of pd1's).
+   from a play through episode 1, part of every other, the bosses and
+   Pandora's Box (58 programs, 589 pipelines; more with `--shader-list
+   NAME`, then `tools/shader_list.py`; none of pd1's). To watch on phones.
    Issue 10 (dirty disc at the episode 7 boss after a long session): heap
    overflow area (patch 0041), to confirm in a full play on Windows.
 4. Movies at 15-20 fps on slow PCs (issues 11 and 80, an i3 at 2.3 GHz):
