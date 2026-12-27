@@ -161,10 +161,9 @@ void pdo_gfx_set_draw_source(const void *src);
 void pdo_gfx_mark_movie(float x0, float y0, float x1, float y1, bool layered);
 
 /* This frame is the game's own view in play with its thin black bars above
- * and below (src/guest/widescreen.c), not a menu or a movie: the one kind
+ * and below (src/guest/widescreen.c), not a menu's or a movie: the one kind
  * Display > Black bars: Removed zooms. */
 void pdo_gfx_mark_barred(void);
-void pdo_gfx_view_zoom(float *x, float *y);     /* what that zoom is (1, 1: none) */
 
 /* D3DCLEAR_* flags: TARGET 0xF0, ZBUFFER 0x01, STENCIL 0x02. color is a
  * D3DCOLOR (ARGB). */

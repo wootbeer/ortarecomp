@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Changed
+
+- Display > Black bars: Removed no longer cuts anything off or stretches
+  anything. In play and cutscenes the picture is zoomed 7%, just past the
+  bars above and below, in its own shape, with thin bars left at the sides;
+  it was 10%, which cut some of the top and bottom off. Menus and movies
+  keep their shape and side bars; they were widened by 10%. Fit to window:
+  Zoom or Stretch still fills the whole window.
+
 ### Fixed
 
 - With Display > Frame rate at 30, movies played at 15 fps: the option

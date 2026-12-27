@@ -588,20 +588,6 @@ void pdo_gfx_set_tv_pixels(bool on)
     tv_pixels = on;
 }
 
-/* Display > Black bars: Removed: how much larger the game's view is shown,
- * across and up, than a menu's frame, which is only widened over the sides'
- * black (present_to_window). 1 with Original. */
-void pdo_gfx_view_zoom(float *x, float *y)
-{
-    *x = *y = 1.0f;
-    if (!pdo_settings_get()->zoom_bars)
-        return;
-    if (tv_pixels)
-        *y = 11.0f / 10.0f;
-    else
-        *x = *y = 480.0f / 448.0f;
-}
-
 void pdo_gfx_mark_barred(void)
 {
     RECORDING();
@@ -6059,7 +6045,7 @@ static void present_to_window(SDL_GPUCommandBuffer *cmd)
         float kf = SDL_min((float)sw / aw, (float)sh / frame_h);
         /* the picture's width on the TV's screen, over the screen's (tv_pixels) */
         float tv = tv_pixels ? 10.0f / 11.0f : 1.0f;
-        float kz = SDL_max((float)sw / (st->zoom_bars ? aw : aw * tv), (float)sh / frame_h);
+        float kz = SDL_max((float)sw / (aw * tv), (float)sh / frame_h);
         /* Zoom is for Orta, whose widescreen modes fill most of a wide
          * window: pd1 is 4:3 only, and zoomed to a 21:9 window it lost
          * 40% of its height (its menus with it). It keeps bars. */
@@ -6155,21 +6141,24 @@ static void present_to_window(SDL_GPUCommandBuffer *cmd)
          * (tv_pixels), its own bars left alone. Removed: Orta's view in
          * play has 16 of 480 lines of black above and below it as well
          * (its scene is rendered 360 of 384 lines tall), nothing under
-         * them; one even zoom by 11/10 about the middle, as a TV's
-         * overscan, puts them and the sides' off the window. 22 lines go
-         * above and below: the HUD sits inside that. Only frames that
-         * have the bars and are not a menu's (pdo_gfx_mark_barred): the
-         * others have black at the sides only, and are widened over it,
-         * so nothing of them is cut off (the view under the pause menu is
-         * enlarged as it is drawn, sub_0004DEC0). Window > Stretched fills the
-         * window across either way. A movie the Movies setting has placed
-         * is left alone. */
+         * them; it is shown larger by just enough to put those off the
+         * window (and half a line of the view, so rounding leaves no black
+         * row), in its own shape, thin bars left at the sides. Only frames
+         * that have those bars (pdo_gfx_mark_barred): menus and movies
+         * have none above and below and stay as they are. Fit to window:
+         * Stretch fills the window across either way; Zoom has cut some of
+         * the bars off already. A movie the Movies setting has placed is
+         * left alone. */
         if (!(shown_movie && st->movie_fit != PDO_MOVIE_ORIGINAL)) {
-            float zx = 1.0f, zy = 1.0f, cx = vp.x + vp.w / 2, cy = vp.y + vp.h / 2;
-            if (!st->zoom_bars)
-                zx = st->fit == PDO_FIT_STRETCH ? 1.0f : tv;
-            else if (barred_frame)
-                pdo_gfx_view_zoom(&zx, &zy);
+            float zx = tv, zy = 1.0f, cx = vp.x + vp.w / 2, cy = vp.y + vp.h / 2;
+            if (st->zoom_bars && barred_frame) {
+                zy = 480.0f / 447.0f;
+                if (st->fit == PDO_FIT_ZOOM)
+                    zy = SDL_clamp((float)sh / vp.h * zy, 1.0f, zy);
+                zx *= zy;
+            }
+            if (st->fit == PDO_FIT_STRETCH)
+                zx = 1.0f;
             if (zx != 1.0f || zy != 1.0f) {
                 vp.w = SDL_floorf(vp.w * zx);
                 vp.h = SDL_floorf(vp.h * zy);
@@ -8030,7 +8019,7 @@ static void draw_frame_main(frame_data *f, frame_data *prev, float t)
         bool now = barred_frame && pdo_settings_get()->zoom_bars;
         if (now != was && n < 40) {
             n++;
-            SDL_Log("gfx: Black bars removed: zoom %s", now ? "on (the game's view)" : "off (a menu, a movie or paused)");
+            SDL_Log("gfx: Black bars removed: zoom %s", now ? "on (the game's view)" : "off (a menu or a movie)");
         }
         was = now;
     }

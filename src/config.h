@@ -25,7 +25,7 @@ typedef struct pdo_settings {
     int  msaa;              /* 1, 2, 4 or 8 samples */
     int  aspect;            /* PDO_ASPECT_*; 16:9 is the game's own widescreen mode */
     bool hud_edges;         /* 21:9: the HUD out to the screen's sides, not its 16:9 layout (d3d_hle.c) */
-    bool zoom_bars;         /* Black bars Removed: the console's, at the sides and round the view (renderer.c) */
+    bool zoom_bars;         /* Black bars Removed: those above and below the view in play (renderer.c) */
     int  fit;               /* PDO_FIT_*: how the picture fills the window */
     int  movie_fit;         /* PDO_MOVIE_*: how a movie's picture fills it (renderer.c) */
     bool soft_filter;       /* TV-like vertical softening at presentation */
@@ -114,8 +114,6 @@ bool pdo_widescreen_needs_restart(void);
 void pdo_relaunch_restart(void);
 /* Game thread, once a frame: applies a change between 16:9 and 21:9. */
 void pdo_widescreen_frame(void);
-/* d3d_hle.c: screen-space draws to the back buffer, larger about the middle (1, 1: as they are) */
-void pdo_d3d_screen_zoom(float x, float y);
 /* Logs Orta's difficulty when it changes (src/guest/difficulty.c). */
 void pdo_difficulty_frame(void);
 

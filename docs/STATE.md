@@ -156,9 +156,9 @@ offsets and the nearest game function (`sub_XXXXXXXX`), no symbols needed.
    about their edge in `hud_squeeze`) and Display > Black bars:
    Original is the console's picture (10/11 of the screen's width,
    `tv_pixels`; patch 0051; cutscene letterbox up to 16:9), Removed zooms
-   play and cutscenes 11/10 (`sub_0004DEC0` marks them, and draws the view
-   that much larger under the pause menu) and only widens menus and movies.
-   Measured against photos of a console; confirmed in the game on Windows.
+   play, cutscenes and the pause menu 480/447 (`sub_0004DEC0` marks them):
+   the bars above and below go, nothing of the view does, thin ones stay at
+   the sides; menus and movies as Original. To confirm on Windows.
    Issue 60, no dragon on a Mali-G57: its logs show all three background
    makers stuck (35 s and more) on the interpreters' pipelines, the
    dragon's draws waiting behind. Now fs_wait on Mali from the start, and

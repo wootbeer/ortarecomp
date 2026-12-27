@@ -2574,16 +2574,6 @@ static bool cutscene_bars(uint32_t base, uint32_t stride, uint32_t first, uint32
     return false;
 }
 
-/* Screen-space draws to the back buffer are made this much larger about the
- * middle of the screen (the view under the pause menu, widescreen.c). */
-static float screen_zoom[2] = { 1.0f, 1.0f };
-
-void pdo_d3d_screen_zoom(float x, float y)
-{
-    screen_zoom[0] = x;
-    screen_zoom[1] = y;
-}
-
 /* The shared part of every draw: vertices [first, first+count) of stream
  * data at 'base', primitive order given by 'order' (n entries, relative to
  * first). */
@@ -2601,14 +2591,11 @@ static void submit_draw(uint32_t type, uint32_t base, uint32_t stride, uint32_t 
     bool cpu_too = true;                    /* and the CPU makes the vertices as well */
     float hud_k, hud_at;                    /* a HUD sprite's squeeze, on a wider screen, and about where */
     bool stereo_draw;                       /* 3D on: this draw may give its depth terms */
-    bool zoomed;                            /* pdo_d3d_screen_zoom */
 
     state_init();
     if (cutscene_bars(base, stride, first, count) || speck(base, stride, first, count))
         return;
     hud_squeeze(base, stride, first, count, &hud_k, &hud_at);
-    zoomed = (screen_zoom[0] != 1.0f || screen_zoom[1] != 1.0f) && !cur_rt.data && !cur_rt.format_word &&
-             !(st.vshader & 1) && (st.vshader & 0x00E) == 0x004;
     if (count > vcap) {
         vcap = count * 2;
         vbuf = SDL_realloc(vbuf, vcap * sizeof *vbuf);
@@ -2672,7 +2659,7 @@ static void submit_draw(uint32_t type, uint32_t base, uint32_t stride, uint32_t 
                 last = pdo_gfx_frame_count();
             }
         }
-    } else if (type != 1 && hud_k == 1.0f && !zoomed && pdo_settings_get()->gpu_fixed &&
+    } else if (type != 1 && hud_k == 1.0f && pdo_settings_get()->gpu_fixed &&
                !pdo_gfx_vertex_shader_failed(true) &&
                fvf_on_gpu_job(base, stride, first, count, &gpu_f)) {
         fvf_on_gpu = true;
@@ -2692,11 +2679,6 @@ static void submit_draw(uint32_t type, uint32_t base, uint32_t stride, uint32_t 
             vbuf[i].pos[0] = at + (vbuf[i].pos[0] - at) * hud_k;
         }
     }
-    if (zoomed)
-        for (uint32_t i = 0; i < count; i++) {
-            vbuf[i].pos[0] *= screen_zoom[0];
-            vbuf[i].pos[1] *= screen_zoom[1];
-        }
     fill_draw_state(&d, pre);
     if (d.caller[0] == PROG_VA(0x000688E3u, 0) && pre && count >= 2 && stride >= 8) {
         mark_movie(st.vshader, base, stride, first, count);
@@ -2824,9 +2806,7 @@ static void submit_draw(uint32_t type, uint32_t base, uint32_t stride, uint32_t 
     } else {
         /* The game's vertex data, so interpolation can find this draw in
          * the next frame. */
-        /* zoomed: no source, so no in-between frame blends it with the
-         * frame before the pause, where it was not */
-        pdo_gfx_set_draw_source(zoomed ? NULL : (const void *)XBOX_PTR(base + first * stride));
+        pdo_gfx_set_draw_source((const void *)XBOX_PTR(base + first * stride));
         pdo_gfx_draw(&d, vbuf, count, ibuf, ni);
     }
     draws_drawn++;
