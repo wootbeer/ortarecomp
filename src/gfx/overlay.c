@@ -1230,7 +1230,7 @@ static const char *help_of(int item)
     case ITEM_LAUNCHER: return "Start at once. Shift: launcher.";
     case ITEM_VSYNC:  return "Fast/Off: more fps. Off tears.";
     case ITEM_SHADOWS: return "Low: lighter on the GPU.";
-    case ITEM_RATE:   return "30: half the frames, Interp. off. Less GPU work.";
+    case ITEM_RATE:   return "30: half the frames, no Frame gen.";
     case ITEM_RUMBLE: return "Controller rumble strength.";
     case ITEM_TOUCH:  return "Auto hides them while a controller is connected.";
     case ITEM_ABOUT:  return "Orta Recomp by wootbeer github.com/wootbeer";

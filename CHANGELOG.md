@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.1.25 (beta)
 
 ### Changed
 

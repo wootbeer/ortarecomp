@@ -1,6 +1,6 @@
 # Current state
 
-v0.1.24 (beta, Windows and Linux/Steam Deck; Android a preview, `android/`): Panzer Dragoon Orta plays
+v0.1.25 (beta, Windows and Linux/Steam Deck; Android a preview, `android/`): Panzer Dragoon Orta plays
 through all ten episodes and the ending, with music, movies, saves, bosses
 and Pandora's Box, the original Panzer Dragoon included. Changes are
 listed in `CHANGELOG.md`.
@@ -94,7 +94,8 @@ offsets and the nearest game function (`sub_XXXXXXXX`), no symbols needed.
    `shader_store.c`). A first start makes those of `shader_list.inc`,
    from a play through episode 1, part of every other, the bosses and
    Pandora's Box (58 programs, 589 pipelines; more with `--shader-list
-   NAME`, then `tools/shader_list.py`; none of pd1's). To watch on phones.
+   NAME`, then `tools/shader_list.py`; none of pd1's). On the RP6 all of it was
+   ready in 15 s, and no draw waited.
    Issue 10 (dirty disc at the episode 7 boss after a long session): heap
    overflow area (patch 0041), to confirm in a full play on Windows.
 4. Movies at 15-20 fps on slow PCs (issues 11 and 80, an i3 at 2.3 GHz):
@@ -162,7 +163,7 @@ offsets and the nearest game function (`sub_XXXXXXXX`), no symbols needed.
    `tv_pixels`; patch 0051; cutscene letterbox up to 16:9), Reduced zooms
    play, cutscenes and the pause menu 480/447 (`sub_0004DEC0` marks them):
    the bars above and below go, nothing of the view does, thin ones stay at
-   the sides; menus and movies as Original. To confirm on Windows.
+   the sides; menus and movies as Original.
    Issue 60, no dragon on a Mali-G57: its logs show all three background
    makers stuck (35 s and more) on the interpreters' pipelines, the
    dragon's draws waiting behind. Now fs_wait on Mali from the start, and
