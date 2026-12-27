@@ -162,7 +162,7 @@ void pdo_gfx_mark_movie(float x0, float y0, float x1, float y1, bool layered);
 
 /* This frame is the game's own view in play with its thin black bars above
  * and below (src/guest/widescreen.c), not a menu's or a movie: the one kind
- * Display > Black bars: Removed zooms. */
+ * Display > Black bars: Reduced zooms. */
 void pdo_gfx_mark_barred(void);
 
 /* D3DCLEAR_* flags: TARGET 0xF0, ZBUFFER 0x01, STENCIL 0x02. color is a

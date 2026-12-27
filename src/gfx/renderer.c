@@ -712,7 +712,7 @@ static bool movie_only(const frame_data *f, float r[4], float cap[4], bool *has_
  * game has moved on to recording the next frame. */
 static bool shown_movie, shown_cap;
 static bool movie_frame;        /* the frame is a movie's (shown_movie, before 3D turns it off) */
-static bool barred_frame;       /* the frame has the thin bars Display > Black bars: Removed puts off the window */
+static bool barred_frame;       /* the frame has the thin bars Display > Black bars: Reduced puts off the window */
 static float shown_movie_rect[4], shown_cap_rect[4];
 
 int32_t pdo_gfx_vsh_program(const uint32_t *code, uint32_t count)
@@ -6291,7 +6291,7 @@ static void present_to_window(SDL_GPUCommandBuffer *cmd)
         }
         /* Display > Black bars. vp is the TV's screen here. Original: as
          * the console shows it, the picture 10/11 as wide as the screen
-         * (tv_pixels), its own bars left alone. Removed: Orta's view in
+         * (tv_pixels), its own bars left alone. Reduced: Orta's view in
          * play has 16 of 480 lines of black above and below it as well
          * (its scene is rendered 360 of 384 lines tall), nothing under
          * them; it is shown larger by just enough to put those off the
@@ -8166,13 +8166,13 @@ static void draw_frame_main(frame_data *f, frame_data *prev, float t)
     shown_movie = movie_only(f, shown_movie_rect, shown_cap_rect, &shown_cap);
     movie_frame = shown_movie;
     barred_frame = f->barred && !movie_frame;
-    {   /* The log says when Black bars: Removed starts and stops zooming. */
+    {   /* The log says when Black bars: Reduced starts and stops zooming. */
         static bool was;
         static int n;
         bool now = barred_frame && pdo_settings_get()->zoom_bars;
         if (now != was && n < 40) {
             n++;
-            SDL_Log("gfx: Black bars removed: zoom %s", now ? "on (the game's view)" : "off (a menu or a movie)");
+            SDL_Log("gfx: Black bars reduced: zoom %s", now ? "on (the game's view)" : "off (a menu or a movie)");
         }
         was = now;
     }

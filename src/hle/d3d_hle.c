@@ -2517,7 +2517,7 @@ static void bars_log(const char *what, uint32_t color, float a, float b)
  * band between them is about 2.45:1, so on a 21:9 screen the bars only
  * shrink a picture of the screen's own shape: there they are not drawn
  * (true: drop the draw). Nor on any screen with Display > Black bars:
- * Removed. The thin strips at the very top and bottom (16
+ * Reduced. The thin strips at the very top and bottom (16
  * lines, 0x0006A0A8) are in every frame and stay. */
 /* An untextured screen-space draw of a pixel or so of the game's
  * picture both ways: left out. Selecting a main-menu entry leaves one, a

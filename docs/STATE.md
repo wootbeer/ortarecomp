@@ -91,9 +91,9 @@ offsets and the nearest game function (`sub_XXXXXXXX`), no symbols needed.
 3. First-time pipeline stalls (kept in `pipelines.bin` after; the
    driver's work in `pipelines.vkcache`, `patches/SDL/0002`). An update
    that changes our shaders makes them again at the start (`setups.bin`,
-   `shader_store.c`). A first start makes those of `shader_list.inc`, which
-   is still empty: the owner is to play through with `--shader-list NAME`,
-   then `tools/shader_list.py NAME-orta.txt NAME-pd1.txt`.
+   `shader_store.c`). A first start makes those of `shader_list.inc`,
+   from one recording of Orta's so far (16 programs, 137 pipelines; more
+   with `--shader-list NAME`, then `tools/shader_list.py`; none of pd1's).
    Issue 10 (dirty disc at the episode 7 boss after a long session): heap
    overflow area (patch 0041), to confirm in a full play on Windows.
 4. Movies at 15-20 fps on slow PCs (issues 11 and 80, an i3 at 2.3 GHz):
@@ -158,7 +158,7 @@ offsets and the nearest game function (`sub_XXXXXXXX`), no symbols needed.
 10. Aspect 16:10 (issue 59; the 16:9 mode narrowed, HUD sprites widened
    about their edge in `hud_squeeze`) and Display > Black bars:
    Original is the console's picture (10/11 of the screen's width,
-   `tv_pixels`; patch 0051; cutscene letterbox up to 16:9), Removed zooms
+   `tv_pixels`; patch 0051; cutscene letterbox up to 16:9), Reduced zooms
    play, cutscenes and the pause menu 480/447 (`sub_0004DEC0` marks them):
    the bars above and below go, nothing of the view does, thin ones stay at
    the sides; menus and movies as Original. To confirm on Windows.

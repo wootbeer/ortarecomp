@@ -1014,7 +1014,7 @@ static float value_of(int item, char *v, size_t n)
     case ITEM_ASPECT: snprintf(v, n, "%s", pdo_aspect_name(s->aspect)); break;
     case ITEM_FIT:    snprintf(v, n, "%s", fits[s->fit]); break;
     case ITEM_HUD:    snprintf(v, n, "%s", s->hud_edges ? "Edges" : "Centered"); break;
-    case ITEM_BARS:   snprintf(v, n, "%s", s->zoom_bars ? "Removed" : "Original"); break;
+    case ITEM_BARS:   snprintf(v, n, "%s", s->zoom_bars ? "Reduced" : "Original"); break;
     case ITEM_MOVIES: {
         static const char *mfits[PDO_MOVIE_COUNT] = { "Original", "No bars", "Stretch", "Zoom" };
         snprintf(v, n, "%s", mfits[s->movie_fit]);
@@ -1204,7 +1204,7 @@ static const char *help_of(int item)
         return pdo_widescreen_needs_restart() ? "Restart now (below) applies it." : "Wider shows more to the sides.";
     case ITEM_FIT:    return "Bars, stretched or zoomed.";
     case ITEM_HUD:    return "21:9: HUD centered or at edges.";
-    case ITEM_BARS:   return "As on the Xbox, or above and below removed in play.";
+    case ITEM_BARS:   return "Reduced: none above and below in play.";
     case ITEM_MOVIES: {
         static const char *helps[PDO_MOVIE_COUNT] = { "As the game frames it.", "The whole film, its own shape.",
                                                       "Film stretched to the window.", "Film fills; edges cut off." };
@@ -1230,7 +1230,7 @@ static const char *help_of(int item)
     case ITEM_LAUNCHER: return "Start at once. Shift: launcher.";
     case ITEM_VSYNC:  return "Fast/Off: more fps. Off tears.";
     case ITEM_SHADOWS: return "Low: lighter on the GPU.";
-    case ITEM_RATE:   return "60 is default.";
+    case ITEM_RATE:   return "30: half the frames, Interp. off. Less GPU work.";
     case ITEM_RUMBLE: return "Controller rumble strength.";
     case ITEM_TOUCH:  return "Auto hides them while a controller is connected.";
     case ITEM_ABOUT:  return "Orta Recomp by wootbeer github.com/wootbeer";

@@ -4,12 +4,14 @@
 
 ### Changed
 
-- Display > Black bars: Removed no longer cuts anything off or stretches
-  anything. In play and cutscenes the picture is zoomed 7%, just past the
-  bars above and below, in its own shape, with thin bars left at the sides;
-  it was 10%, which cut some of the top and bottom off. Menus and movies
-  keep their shape and side bars; they were widened by 10%. Fit to window:
-  Zoom or Stretch still fills the whole window.
+- Display > Black bars: Removed is now Reduced, as thin bars stay at the
+  sides, and it no longer cuts anything off or stretches anything. In play
+  and cutscenes the picture is zoomed 7%, just past the bars above and
+  below, in its own shape; it was 10%, which cut some of the top and bottom
+  off. Menus and movies keep their shape and side bars; they were widened
+  by 10%. Fit to window: Zoom or Stretch still fills the whole window.
+- The first start makes many of the game's shaders ready in the background,
+  from a recorded list of settings, instead of each as it first appears.
 - An update that changes the renderer's shaders no longer brings the first
   time's stutter back: what your game has used is remembered (setups.bin in
   the data folder) and made again in the background at the start.
