@@ -1,0 +1,358 @@
+--- a/templates/runtime/recomp_types.h
++++ b/templates/runtime/recomp_types.h
+@@ -62,6 +62,7 @@
+ #include <math.h>
+ #if defined(_M_IX86) || defined(_M_X64) || defined(__i386__) || defined(__x86_64__)
+ #include <xmmintrin.h>
++#include <emmintrin.h>
+ #endif
+ 
+ /* MSVC's __forceinline -> gcc/clang equivalent on POSIX. */
+@@ -445,9 +446,17 @@
+  *
+  * The helpers are lane-wise C rather than host intrinsics: the guest
+  * semantics stay explicit (MINPS returning src on unordered, CMPNEQPS
+- * being the unordered form) and the header stays portable.
++ * being the unordered form) and the header stays portable. On an x86-64
++ * host (RECOMP_HOST_SSE2) the common ones are the host's own instruction,
++ * the same operation with the same results: a compiler that does not turn
++ * the loops into it (MSVC, mostly) ran a title's movie decoder and matrix
++ * code several times slower.
+  * ================================================================ */
+ 
++#if defined(_M_X64) || defined(__x86_64__)
++#define RECOMP_HOST_SSE2 1
++#endif
++
+ #ifndef RECOMP_XMM_DEFINED
+ #define RECOMP_XMM_DEFINED
+ typedef union RecompXmm {
+@@ -468,9 +477,22 @@
+     RecompXmm r; r.q[0] = 0; r.q[1] = 0; return r;
+ }
+ 
++#ifdef RECOMP_HOST_SSE2
++/* Values are put together whole: a register written in parts and then read
++ * as one makes the CPU wait for the parts (no store forwarding). */
++static inline __m128 recomp_ps(RecompXmm v) { return _mm_loadu_ps(v.f); }
++static inline RecompXmm recomp_from_ps(__m128 v) {
++    RecompXmm r; _mm_storeu_ps(r.f, v); return r;
++}
++#endif
++
+ /** movss from memory: lane 0 set, upper lanes zeroed. */
+ static inline RecompXmm XMM_SCALAR(float v) {
++#ifdef RECOMP_HOST_SSE2
++    return recomp_from_ps(_mm_set_ss(v));
++#else
+     RecompXmm r = XMM_ZERO(); r.f[0] = v; return r;
++#endif
+ }
+ 
+ /** movsd from memory: low double set, high double zeroed. */
+@@ -487,6 +509,29 @@
+  * Addresses are guest VAs, so they go through MEM32 like every other
+  * access. Done lane-wise, which is also unaligned-safe for movups. */
+ 
++#ifdef RECOMP_HOST_SSE2
++/* One 16-byte access at any alignment, kept in order with the MEM32
++ * accesses around it (MSVC keeps that order by itself, /volatile:ms). */
++#ifdef _MSC_VER
++static inline RecompXmm XMM_MEM(uint32_t addr) {
++    return recomp_from_ps(_mm_loadu_ps((const float *)XBOX_PTR(addr)));
++}
++
++static inline void XMM_STORE(uint32_t addr, RecompXmm v) {
++    _mm_storeu_ps((float *)XBOX_PTR(addr), recomp_ps(v));
++}
++#else
++typedef float recomp_ps_mem __attribute__((vector_size(16), aligned(1), may_alias));
++
++static inline RecompXmm XMM_MEM(uint32_t addr) {
++    return recomp_from_ps((__m128)*(const volatile recomp_ps_mem *)XBOX_PTR(addr));
++}
++
++static inline void XMM_STORE(uint32_t addr, RecompXmm v) {
++    *(volatile recomp_ps_mem *)XBOX_PTR(addr) = (recomp_ps_mem)recomp_ps(v);
++}
++#endif
++#else
+ static inline RecompXmm XMM_MEM(uint32_t addr) {
+     RecompXmm r;
+     r.u[0] = MEM32(addr);      r.u[1] = MEM32(addr + 4);
+@@ -499,6 +544,8 @@
+     MEM32(addr + 8)  = v.u[2]; MEM32(addr + 12) = v.u[3];
+ }
+ 
++#endif
++
+ /* movlps/movhps move 8 bytes into or out of one half, leaving the
+  * other half alone. */
+ #define XMM_LOAD_LOW(dst, addr)   recomp_xmm_load_half(&(dst), (addr), 0)
+@@ -518,6 +565,15 @@
+     MEM32(addr + 4) = src.u[high * 2 + 1];
+ }
+ 
++#ifdef RECOMP_HOST_SSE2
++/* movlhps: dst high = src low; movhlps: dst low = src high. */
++static inline RecompXmm XMM_MOVE_LOW_TO_HIGH(RecompXmm a, RecompXmm b) {
++    return recomp_from_ps(_mm_movelh_ps(recomp_ps(a), recomp_ps(b)));
++}
++static inline RecompXmm XMM_MOVE_HIGH_TO_LOW(RecompXmm a, RecompXmm b) {
++    return recomp_from_ps(_mm_movehl_ps(recomp_ps(a), recomp_ps(b)));
++}
++#else
+ /** movlhps: dst high = src low. */
+ static inline RecompXmm XMM_MOVE_LOW_TO_HIGH(RecompXmm a, RecompXmm b) {
+     RecompXmm r; r.q[0] = a.q[0]; r.q[1] = b.q[0]; return r;
+@@ -527,6 +583,7 @@
+ static inline RecompXmm XMM_MOVE_HIGH_TO_LOW(RecompXmm a, RecompXmm b) {
+     RecompXmm r; r.q[0] = b.q[1]; r.q[1] = a.q[1]; return r;
+ }
++#endif
+ 
+ /* -- packed arithmetic -- */
+ 
+@@ -537,6 +594,26 @@
+         return r;                                                         \
+     }
+ 
++#ifdef RECOMP_HOST_SSE2
++#define RECOMP_XMM_HOST(name, op)                                         \
++    static inline RecompXmm name(RecompXmm a, RecompXmm b) {              \
++        return recomp_from_ps(op(recomp_ps(a), recomp_ps(b)));            \
++    }
++RECOMP_XMM_HOST(XMM_ADD, _mm_add_ps)
++RECOMP_XMM_HOST(XMM_SUB, _mm_sub_ps)
++RECOMP_XMM_HOST(XMM_MUL, _mm_mul_ps)
++RECOMP_XMM_HOST(XMM_DIV, _mm_div_ps)
++RECOMP_XMM_HOST(XMM_MIN, _mm_min_ps)
++RECOMP_XMM_HOST(XMM_MAX, _mm_max_ps)
++RECOMP_XMM_HOST(XMM_AND, _mm_and_ps)
++RECOMP_XMM_HOST(XMM_OR, _mm_or_ps)
++RECOMP_XMM_HOST(XMM_XOR, _mm_xor_ps)
++RECOMP_XMM_HOST(XMM_ANDN, _mm_andnot_ps)
++RECOMP_XMM_HOST(XMM_CMP_EQ, _mm_cmpeq_ps)
++RECOMP_XMM_HOST(XMM_CMP_LT, _mm_cmplt_ps)
++RECOMP_XMM_HOST(XMM_CMP_LE, _mm_cmple_ps)
++RECOMP_XMM_HOST(XMM_CMP_NEQ, _mm_cmpneq_ps)
++#else
+ RECOMP_XMM_LANEWISE(XMM_ADD, a.f[i] + b.f[i])
+ RECOMP_XMM_LANEWISE(XMM_SUB, a.f[i] - b.f[i])
+ RECOMP_XMM_LANEWISE(XMM_MUL, a.f[i] * b.f[i])
+@@ -567,6 +644,8 @@
+ RECOMP_XMM_BITWISE(XMM_CMP_LE,  (a.f[i] <= b.f[i]) ? 0xFFFFFFFFu : 0u)
+ RECOMP_XMM_BITWISE(XMM_CMP_NEQ, (a.f[i] == b.f[i]) ? 0u : 0xFFFFFFFFu)
+ 
++#endif
++
+ /* The full SSE compare predicate set, by CMPPS/CMPSS immediate:
+  * 0 EQ, 1 LT, 2 LE, 3 UNORD, 4 NEQ, 5 NLT, 6 NLE, 7 ORD. The N forms are
+  * the negations, so they are true when either side is NaN. */
+@@ -655,6 +734,13 @@
+          | (((a.u[2] >> 31) & 1u) << 2) | (((a.u[3] >> 31) & 1u) << 3);
+ }
+ 
++#ifdef RECOMP_HOST_SSE2
++/* shufps (its control byte is always a constant), unpcklps, unpckhps */
++#define XMM_SHUFFLE(a, b, imm) \
++    recomp_from_ps(_mm_shuffle_ps(recomp_ps(a), recomp_ps(b), (int)((imm) & 0xFFu)))
++RECOMP_XMM_HOST(XMM_UNPACK_LOW, _mm_unpacklo_ps)
++RECOMP_XMM_HOST(XMM_UNPACK_HIGH, _mm_unpackhi_ps)
++#else
+ /** shufps: lanes 0-1 selected out of `a`, lanes 2-3 out of `b`. */
+ static inline RecompXmm XMM_SHUFFLE(RecompXmm a, RecompXmm b, uint32_t imm) {
+     RecompXmm r;
+@@ -676,6 +762,8 @@
+     return r;
+ }
+ 
++#endif
++
+ /* ================================================================
+  * Flag computation helpers
+  *
+@@ -1242,8 +1330,13 @@
+ static inline RecompMmx MMX_FROM_PS(float lo, float hi, int truncate)
+ {
+     RecompMmx r;
++#ifdef RECOMP_HOST_SSE2
++    __m128 v = _mm_unpacklo_ps(_mm_set_ss(lo), _mm_set_ss(hi));
++    _mm_storel_epi64((__m128i *)&r, truncate ? _mm_cvttps_epi32(v) : _mm_cvtps_epi32(v));
++#else
+     r.d[0] = MMX_CVT_F2I(lo, truncate);
+     r.d[1] = MMX_CVT_F2I(hi, truncate);
++#endif
+     return r;
+ }
+ 
+@@ -1283,7 +1376,7 @@
+ }
+ 
+ static inline RecompMmx MMX_FROM32(uint32_t v) {
+-    RecompMmx r; r.q = 0; r.ud[0] = v; return r;
++    RecompMmx r; r.q = v; return r;
+ }
+ 
+ /* -- saturation helpers ---------------------------------------- */
+@@ -1309,6 +1402,44 @@
+         return r;                                                       \
+     }
+ 
++#ifdef RECOMP_HOST_SSE2
++/* The same instructions in the low half of an SSE register. */
++static inline __m128i recomp_mm(RecompMmx v) { return _mm_loadl_epi64((const __m128i *)&v); }
++static inline RecompMmx recomp_from_mm(__m128i v) {
++    RecompMmx r; _mm_storel_epi64((__m128i *)&r, v); return r;
++}
++#define RECOMP_MMX_HOST(NAME, OP)                                       \
++    static inline RecompMmx NAME(RecompMmx a, RecompMmx b) {            \
++        return recomp_from_mm(OP(recomp_mm(a), recomp_mm(b)));          \
++    }
++RECOMP_MMX_HOST(MMX_PADDB, _mm_add_epi8)
++RECOMP_MMX_HOST(MMX_PADDW, _mm_add_epi16)
++RECOMP_MMX_HOST(MMX_PADDD, _mm_add_epi32)
++RECOMP_MMX_HOST(MMX_PSUBB, _mm_sub_epi8)
++RECOMP_MMX_HOST(MMX_PSUBW, _mm_sub_epi16)
++RECOMP_MMX_HOST(MMX_PSUBD, _mm_sub_epi32)
++RECOMP_MMX_HOST(MMX_PADDSB, _mm_adds_epi8)
++RECOMP_MMX_HOST(MMX_PADDSW, _mm_adds_epi16)
++RECOMP_MMX_HOST(MMX_PSUBSB, _mm_subs_epi8)
++RECOMP_MMX_HOST(MMX_PSUBSW, _mm_subs_epi16)
++RECOMP_MMX_HOST(MMX_PADDUSB, _mm_adds_epu8)
++RECOMP_MMX_HOST(MMX_PSUBUSB, _mm_subs_epu8)
++RECOMP_MMX_HOST(MMX_PADDUSW, _mm_adds_epu16)
++RECOMP_MMX_HOST(MMX_PSUBUSW, _mm_subs_epu16)
++RECOMP_MMX_HOST(MMX_PMULLW, _mm_mullo_epi16)
++RECOMP_MMX_HOST(MMX_PMULHW, _mm_mulhi_epi16)
++RECOMP_MMX_HOST(MMX_PAVGB, _mm_avg_epu8)
++RECOMP_MMX_HOST(MMX_PAVGW, _mm_avg_epu16)
++RECOMP_MMX_HOST(MMX_PMINSW, _mm_min_epi16)
++RECOMP_MMX_HOST(MMX_PMAXSW, _mm_max_epi16)
++RECOMP_MMX_HOST(MMX_PCMPEQB, _mm_cmpeq_epi8)
++RECOMP_MMX_HOST(MMX_PCMPEQW, _mm_cmpeq_epi16)
++RECOMP_MMX_HOST(MMX_PCMPEQD, _mm_cmpeq_epi32)
++RECOMP_MMX_HOST(MMX_PCMPGTB, _mm_cmpgt_epi8)
++RECOMP_MMX_HOST(MMX_PCMPGTW, _mm_cmpgt_epi16)
++RECOMP_MMX_HOST(MMX_PCMPGTD, _mm_cmpgt_epi32)
++RECOMP_MMX_HOST(MMX_PMADDWD, _mm_madd_epi16)
++#else
+ RECOMP_MMX_BINOP(MMX_PADDB, 8, b, (int8_t)((uint8_t)a.b[i] + (uint8_t)b.b[i]))
+ RECOMP_MMX_BINOP(MMX_PADDW, 4, w, (int16_t)((uint16_t)a.w[i] + (uint16_t)b.w[i]))
+ RECOMP_MMX_BINOP(MMX_PADDD, 2, d, (int32_t)((uint32_t)a.d[i] + (uint32_t)b.d[i]))
+@@ -1348,6 +1479,8 @@
+     return r;
+ }
+ 
++#endif
++
+ /* -- bitwise ---------------------------------------------------- */
+ static inline RecompMmx MMX_PAND(RecompMmx a, RecompMmx b)  { RecompMmx r; r.q = a.q & b.q; return r; }
+ static inline RecompMmx MMX_PANDN(RecompMmx a, RecompMmx b) { RecompMmx r; r.q = ~a.q & b.q; return r; }
+@@ -1367,17 +1500,24 @@
+             r.FIELD[i] = (cnt >= (WIDTH)) ? 0 : (OP);                   \
+         return r;                                                       \
+     }
++#ifdef RECOMP_HOST_SSE2
++#define RECOMP_MMX_HOST_SHIFT(NAME, OP)                                 \
++    static inline RecompMmx NAME(RecompMmx a, uint64_t cnt) {           \
++        return recomp_from_mm(OP(recomp_mm(a),                          \
++                                 _mm_loadl_epi64((const __m128i *)&cnt))); \
++    }
++RECOMP_MMX_HOST_SHIFT(MMX_PSLLW, _mm_sll_epi16)
++RECOMP_MMX_HOST_SHIFT(MMX_PSRLW, _mm_srl_epi16)
++RECOMP_MMX_HOST_SHIFT(MMX_PSLLD, _mm_sll_epi32)
++RECOMP_MMX_HOST_SHIFT(MMX_PSRLD, _mm_srl_epi32)
++RECOMP_MMX_HOST_SHIFT(MMX_PSRAW, _mm_sra_epi16)
++RECOMP_MMX_HOST_SHIFT(MMX_PSRAD, _mm_sra_epi32)
++#else
+ RECOMP_MMX_SHIFT(MMX_PSLLW, 4, uw, 16, (uint16_t)(a.uw[i] << cnt))
+ RECOMP_MMX_SHIFT(MMX_PSRLW, 4, uw, 16, (uint16_t)(a.uw[i] >> cnt))
+ RECOMP_MMX_SHIFT(MMX_PSLLD, 2, ud, 32, (uint32_t)(a.ud[i] << cnt))
+ RECOMP_MMX_SHIFT(MMX_PSRLD, 2, ud, 32, (uint32_t)(a.ud[i] >> cnt))
+ 
+-static inline RecompMmx MMX_PSLLQ(RecompMmx a, uint64_t cnt) {
+-    RecompMmx r; r.q = (cnt >= 64) ? 0 : (a.q << cnt); return r;
+-}
+-static inline RecompMmx MMX_PSRLQ(RecompMmx a, uint64_t cnt) {
+-    RecompMmx r; r.q = (cnt >= 64) ? 0 : (a.q >> cnt); return r;
+-}
+ static inline RecompMmx MMX_PSRAW(RecompMmx a, uint64_t cnt) {
+     RecompMmx r; int i; uint64_t c = (cnt >= 16) ? 15 : cnt;
+     for (i = 0; i < 4; i++) r.w[i] = (int16_t)(a.w[i] >> c);
+@@ -1389,7 +1529,44 @@
+     return r;
+ }
+ 
++#endif
++static inline RecompMmx MMX_PSLLQ(RecompMmx a, uint64_t cnt) {
++    RecompMmx r; r.q = (cnt >= 64) ? 0 : (a.q << cnt); return r;
++}
++static inline RecompMmx MMX_PSRLQ(RecompMmx a, uint64_t cnt) {
++    RecompMmx r; r.q = (cnt >= 64) ? 0 : (a.q >> cnt); return r;
++}
++
+ /* -- unpack / pack ---------------------------------------------- */
++#ifdef RECOMP_HOST_SSE2
++#define RECOMP_MMX_HOST_HIGH(v) _mm_srli_si128((v), 8)
++#define RECOMP_MMX_HOST_PACK(NAME, OP)                                  \
++    static inline RecompMmx NAME(RecompMmx a, RecompMmx b) {            \
++        __m128i ab = _mm_unpacklo_epi64(recomp_mm(a), recomp_mm(b));    \
++        return recomp_from_mm(OP(ab, ab));                              \
++    }
++RECOMP_MMX_HOST(MMX_PUNPCKLBW, _mm_unpacklo_epi8)
++RECOMP_MMX_HOST(MMX_PUNPCKLWD, _mm_unpacklo_epi16)
++RECOMP_MMX_HOST(MMX_PUNPCKLDQ, _mm_unpacklo_epi32)
++static inline RecompMmx MMX_PUNPCKHBW(RecompMmx a, RecompMmx b) {
++    return recomp_from_mm(RECOMP_MMX_HOST_HIGH(_mm_unpacklo_epi8(recomp_mm(a), recomp_mm(b))));
++}
++static inline RecompMmx MMX_PUNPCKHWD(RecompMmx a, RecompMmx b) {
++    return recomp_from_mm(RECOMP_MMX_HOST_HIGH(_mm_unpacklo_epi16(recomp_mm(a), recomp_mm(b))));
++}
++static inline RecompMmx MMX_PUNPCKHDQ(RecompMmx a, RecompMmx b) {
++    return recomp_from_mm(RECOMP_MMX_HOST_HIGH(_mm_unpacklo_epi32(recomp_mm(a), recomp_mm(b))));
++}
++RECOMP_MMX_HOST_PACK(MMX_PACKSSWB, _mm_packs_epi16)
++RECOMP_MMX_HOST_PACK(MMX_PACKUSWB, _mm_packus_epi16)
++RECOMP_MMX_HOST_PACK(MMX_PACKSSDW, _mm_packs_epi32)
++#else
++static inline RecompMmx MMX_PUNPCKLDQ(RecompMmx a, RecompMmx b) {
++    RecompMmx r; r.ud[0] = a.ud[0]; r.ud[1] = b.ud[0]; return r;
++}
++static inline RecompMmx MMX_PUNPCKHDQ(RecompMmx a, RecompMmx b) {
++    RecompMmx r; r.ud[0] = a.ud[1]; r.ud[1] = b.ud[1]; return r;
++}
+ static inline RecompMmx MMX_PUNPCKLBW(RecompMmx a, RecompMmx b) {
+     RecompMmx r; int i;
+     for (i = 0; i < 4; i++) { r.ub[i*2] = a.ub[i]; r.ub[i*2+1] = b.ub[i]; }
+@@ -1410,12 +1587,6 @@
+     for (i = 0; i < 2; i++) { r.uw[i*2] = a.uw[i+2]; r.uw[i*2+1] = b.uw[i+2]; }
+     return r;
+ }
+-static inline RecompMmx MMX_PUNPCKLDQ(RecompMmx a, RecompMmx b) {
+-    RecompMmx r; r.ud[0] = a.ud[0]; r.ud[1] = b.ud[0]; return r;
+-}
+-static inline RecompMmx MMX_PUNPCKHDQ(RecompMmx a, RecompMmx b) {
+-    RecompMmx r; r.ud[0] = a.ud[1]; r.ud[1] = b.ud[1]; return r;
+-}
+ static inline RecompMmx MMX_PACKSSWB(RecompMmx a, RecompMmx b) {
+     RecompMmx r; int i;
+     for (i = 0; i < 4; i++) r.b[i]     = recomp_sat_i8(a.w[i]);
+@@ -1435,6 +1606,8 @@
+     return r;
+ }
+ 
++#endif
++
+ /* -- word insert / extract / shuffle ----------------------------- */
+ static inline RecompMmx MMX_PSHUFW(RecompMmx a, uint32_t imm) {
+     RecompMmx r; int i;
+@@ -1445,7 +1618,7 @@
+     RecompMmx r = a; r.uw[imm & 3] = (uint16_t)v; return r;
+ }
+ static inline uint32_t MMX_PEXTRW(RecompMmx a, uint32_t imm) {
+-    return (uint32_t)a.uw[imm & 3];
++    return (uint32_t)(a.q >> ((imm & 3) * 16)) & 0xFFFFu;
+ }
+ static inline uint32_t MMX_PMOVMSKB(RecompMmx a) {
+     uint32_t m = 0; int i;

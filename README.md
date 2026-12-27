@@ -24,7 +24,7 @@ Available for Windows, Linux / Steam Deck and Android (preview).
   ultrawide: a wider view, the HUD in its 16:9 layout or out at the
   screen's edges, and real-time cutscenes filling the screen without the
   game's black bars. Bars, stretch or zoom to fit any window or screen,
-  and an option to zoom the game's thin bars in play off the screen.
+  and an option to remove the black borders the Xbox shows all round.
   Movies can be shown at their own shape without the game's black bars,
   subtitles kept.
 - **Anti-aliasing:** MSAA up to 8x, or FXAA; anisotropic texture filtering

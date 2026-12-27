@@ -275,9 +275,11 @@ void sub_002B3510(void)
                       : (int)(interval & 0xF);
     }
     SDL_Log("d3d: CreateDevice, back buffer %dx%d, presentation interval %d", w, h, swap_interval);
-    if (pp)     /* D3DPRESENT_PARAMETERS: BackBufferFormat +8, MultiSampleType +16, Flags +36 */
+    if (pp)     /* D3DPRESENT_PARAMETERS: BackBufferFormat +8, MultiSampleType +16, Flags +40 */
         SDL_Log("d3d: back buffer format 0x%x, multisample 0x%x, flags 0x%x", MEM32(pp + 8), MEM32(pp + 16),
-                MEM32(pp + 36));
+                MEM32(pp + 40));
+    /* D3DPRESENTFLAG_10X11PIXELASPECTRATIO */
+    pdo_gfx_set_tv_pixels(pp && (MEM32(pp + 40) & 0x100));
     if (!pdo_gfx_init(w, h)) {
         /* No picture can come: say so rather than leave a black screen
          * with sound (the log has SDL's reasons, "gfx:" lines). */
@@ -1399,8 +1401,8 @@ static void mark_movie(uint32_t fvf, uint32_t base, uint32_t stride, uint32_t fi
         float sx = (x1 - x0) / (u1 - u0), sy = (y1 - y0) / (v1 - v0);
         float px0 = x0 + (0.0f - u0) * sx, py0 = y0 + (0.0f - v0) * sy;
         pdo_gfx_mark_movie(px0, py0, px0 + (float)movie_w * sx, py0 + (float)movie_h * sy, false);
-    } else    /* not known: the opening's shape, 16:9 from the quad's top */
-        pdo_gfx_mark_movie(x0, y0, x1, y0 + (x1 - x0) * 9.0f / 16.0f, false);
+    } else    /* not known: the opening's shape, 16:9 from the quad's top (all of it in the 16:9 mode) */
+        pdo_gfx_mark_movie(x0, y0, x1, pdo_widescreen_active() ? y1 : y0 + (x1 - x0) * 9.0f / 16.0f, false);
 }
 
 /* The movie's picture, filtered smoothly. The game asks for point sampling
@@ -2395,14 +2397,14 @@ static bool timed_fvf(uint32_t fvf, uint32_t base, uint32_t stride, uint32_t fir
     return ok;
 }
 
-/* On a screen other than 16:9 (21:9, 16:10; src/guest/widescreen.c): whether this
+/* Whether this
  * draw is a sprite of the game's HUD routine -- the screen-space sprites of
  * the HUD, menus and story text, all drawn from one routine (the draw
  * returning to 0x0006A24B, from the batch 0x0006A340) -- and if so the
  * bounds of its vertices, in the game's pixels. */
 static bool hud_sprite(uint32_t base, uint32_t stride, uint32_t first, uint32_t count, float box[4])
 {
-    if (!count || !pdo_widescreen_active() || SDL_fabsf(pdo_widescreen_ratio() - 16.0f / 9.0f) <= 0.01f)
+    if (!count)
         return false;
     if (MEM32(g_esp) != PROG_VA(0x0006A24Bu, 0) || (st.vshader & 1) || (st.vshader & 0x00E) != 0x004)
         return false;
@@ -2445,7 +2447,8 @@ static void hud_squeeze(uint32_t base, uint32_t stride, uint32_t first, uint32_t
 
     *k = 1.0f;
     *anchor = 0.0f;
-    if (!hud_sprite(base, stride, first, count, b))
+    if (!pdo_widescreen_active() || SDL_fabsf(pdo_widescreen_ratio() - 16.0f / 9.0f) <= 0.01f ||
+        !hud_sprite(base, stride, first, count, b))
         return;
     target_size(&rtw, &rth);
     if (b[0] <= 0.5f && b[2] >= (float)rtw - 1.5f) {
@@ -2493,7 +2496,8 @@ static void bars_log(const char *what, uint32_t color, float a, float b)
  * whole frame (to its own texture, then stretched over 640x480), and the
  * band between them is about 2.45:1, so on a 21:9 screen the bars only
  * shrink a picture of the screen's own shape: there they are not drawn
- * (true: drop the draw). The thin strips at the very top and bottom (16
+ * (true: drop the draw). Nor on any screen with Display > Black bars:
+ * Removed. The thin strips at the very top and bottom (16
  * lines, 0x0006A0A8) are in every frame and stay. */
 /* An untextured screen-space draw of a pixel or so of the game's
  * picture both ways: left out. Selecting a main-menu entry leaves one, a
@@ -2536,8 +2540,9 @@ static bool cutscene_bars(uint32_t base, uint32_t stride, uint32_t first, uint32
     float q[2][4], b[4];    /* each quad's x0, y0, x1, y1 */
     int rtw, rth;
 
-    if (count != 8 || pdo_widescreen_ratio() < 16.0f / 9.0f || !hud_sprite(base, stride, first, count, b))
-        return false;   /* (on a narrower screen they are the film's own frame, as at 16:9) */
+    if (count != 8 || (pdo_widescreen_ratio() <= 16.0f / 9.0f + 0.01f && !pdo_settings_get()->zoom_bars) ||
+        !hud_sprite(base, stride, first, count, b))
+        return false;   /* (up to 16:9 they are the film's own frame) */
     target_size(&rtw, &rth);
     for (int k = 0; k < 2; k++) {
         for (uint32_t i = 0; i < 4; i++) {
@@ -2569,6 +2574,16 @@ static bool cutscene_bars(uint32_t base, uint32_t stride, uint32_t first, uint32
     return false;
 }
 
+/* Screen-space draws to the back buffer are made this much larger about the
+ * middle of the screen (the view under the pause menu, widescreen.c). */
+static float screen_zoom[2] = { 1.0f, 1.0f };
+
+void pdo_d3d_screen_zoom(float x, float y)
+{
+    screen_zoom[0] = x;
+    screen_zoom[1] = y;
+}
+
 /* The shared part of every draw: vertices [first, first+count) of stream
  * data at 'base', primitive order given by 'order' (n entries, relative to
  * first). */
@@ -2586,11 +2601,14 @@ static void submit_draw(uint32_t type, uint32_t base, uint32_t stride, uint32_t 
     bool cpu_too = true;                    /* and the CPU makes the vertices as well */
     float hud_k, hud_at;                    /* a HUD sprite's squeeze, on a wider screen, and about where */
     bool stereo_draw;                       /* 3D on: this draw may give its depth terms */
+    bool zoomed;                            /* pdo_d3d_screen_zoom */
 
     state_init();
     if (cutscene_bars(base, stride, first, count) || speck(base, stride, first, count))
         return;
     hud_squeeze(base, stride, first, count, &hud_k, &hud_at);
+    zoomed = (screen_zoom[0] != 1.0f || screen_zoom[1] != 1.0f) && !cur_rt.data && !cur_rt.format_word &&
+             !(st.vshader & 1) && (st.vshader & 0x00E) == 0x004;
     if (count > vcap) {
         vcap = count * 2;
         vbuf = SDL_realloc(vbuf, vcap * sizeof *vbuf);
@@ -2654,7 +2672,7 @@ static void submit_draw(uint32_t type, uint32_t base, uint32_t stride, uint32_t 
                 last = pdo_gfx_frame_count();
             }
         }
-    } else if (type != 1 && hud_k == 1.0f && pdo_settings_get()->gpu_fixed &&
+    } else if (type != 1 && hud_k == 1.0f && !zoomed && pdo_settings_get()->gpu_fixed &&
                !pdo_gfx_vertex_shader_failed(true) &&
                fvf_on_gpu_job(base, stride, first, count, &gpu_f)) {
         fvf_on_gpu = true;
@@ -2674,6 +2692,11 @@ static void submit_draw(uint32_t type, uint32_t base, uint32_t stride, uint32_t 
             vbuf[i].pos[0] = at + (vbuf[i].pos[0] - at) * hud_k;
         }
     }
+    if (zoomed)
+        for (uint32_t i = 0; i < count; i++) {
+            vbuf[i].pos[0] *= screen_zoom[0];
+            vbuf[i].pos[1] *= screen_zoom[1];
+        }
     fill_draw_state(&d, pre);
     if (d.caller[0] == PROG_VA(0x000688E3u, 0) && pre && count >= 2 && stride >= 8) {
         mark_movie(st.vshader, base, stride, first, count);
@@ -2801,7 +2824,9 @@ static void submit_draw(uint32_t type, uint32_t base, uint32_t stride, uint32_t 
     } else {
         /* The game's vertex data, so interpolation can find this draw in
          * the next frame. */
-        pdo_gfx_set_draw_source((const void *)XBOX_PTR(base + first * stride));
+        /* zoomed: no source, so no in-between frame blends it with the
+         * frame before the pause, where it was not */
+        pdo_gfx_set_draw_source(zoomed ? NULL : (const void *)XBOX_PTR(base + first * stride));
         pdo_gfx_draw(&d, vbuf, count, ibuf, ni);
     }
     draws_drawn++;

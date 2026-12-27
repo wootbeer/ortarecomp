@@ -71,6 +71,19 @@ void sub_00281330(void)
     }
 }
 
+/* XGetVideoFlags: bit 0, a widescreen TV (the dashboard's setting). Besides
+ * CreateDevice, the movie player asks it (0x00068270): on such a TV a 16:9
+ * film is drawn over all 480 lines, anamorphic like the rest, and its
+ * subtitles are on the picture; else at its own 360, with bars. */
+extern void sub_0022CFF1_gen(void);
+void sub_0022CFF1(void)
+{
+    sub_0022CFF1_gen();
+    g_eax &= ~1u;
+    if (set_up ? active : pdo_settings_get()->aspect != PDO_ASPECT_4_3)
+        g_eax |= 1;
+}
+
 /* Sets the view's aspect value and hands it to the display object (method
  * +0x208, this and the value, which pops its arguments; 0x0003D184), which
  * sets the camera's projection; 0x00044380 and 0x000671E0 read the value
@@ -151,11 +164,24 @@ void pdo_widescreen_frame(void)
  * on as an episode or sub scenario starts (and for the two players of
  * event cutscenes, scenes 87-92), 0x0004A730 off as it is left. The title,
  * the menus, the results and the movies draw without it. The pause menu
- * (0x0047BE3C, its object while it is open) is drawn over the view. */
+ * (0x0047BE3C, its object while it is open) is drawn over the view, which
+ * still shows as the menu opens and closes. Its frame is not zoomed in the
+ * window (the menu's edges would be cut off), so the view and its bars are
+ * drawn that much larger instead: the picture stays as it was in play. */
 #define PAUSE_MENU 0x0047BE3Cu
 
-void sub_0004DEC0_enter(void)
+extern void sub_0004DEC0_gen(void);
+void sub_0004DEC0(void)
 {
-    if (!MEM32(PAUSE_MENU))
+    float x, y;
+
+    if (!MEM32(PAUSE_MENU)) {
         pdo_gfx_mark_barred();
+        sub_0004DEC0_gen();
+        return;
+    }
+    pdo_gfx_view_zoom(&x, &y);
+    pdo_d3d_screen_zoom(x, y);
+    sub_0004DEC0_gen();
+    pdo_d3d_screen_zoom(1.0f, 1.0f);
 }

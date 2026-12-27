@@ -6,6 +6,7 @@
  */
 #pragma once
 #define d3d_trace_call pd1_d3d_trace_call
+#define pdo_d3d_screen_zoom pd1_pdo_d3d_screen_zoom
 #define pdo_d3d_vblank_wait pd1_pdo_d3d_vblank_wait
 #define pdo_dump_guest_waits pd1_pdo_dump_guest_waits
 #define pdo_input_skip_press pd1_pdo_input_skip_press

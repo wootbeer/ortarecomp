@@ -162,8 +162,9 @@ void pdo_gfx_mark_movie(float x0, float y0, float x1, float y1, bool layered);
 
 /* This frame is the game's own view in play with its thin black bars above
  * and below (src/guest/widescreen.c), not a menu or a movie: the one kind
- * Display > Black bars: Zoom zooms. */
+ * Display > Black bars: Removed zooms. */
 void pdo_gfx_mark_barred(void);
+void pdo_gfx_view_zoom(float *x, float *y);     /* what that zoom is (1, 1: none) */
 
 /* D3DCLEAR_* flags: TARGET 0xF0, ZBUFFER 0x01, STENCIL 0x02. color is a
  * D3DCOLOR (ARGB). */
@@ -321,6 +322,9 @@ void pdo_gfx_set_frame_time(uint64_t ns);
  * now. */
 uint64_t pdo_gfx_paused_ns(void);
 bool pdo_gfx_paused(void);
+/* The game asked for the TV's 10:11 pixels (D3DPRESENTFLAG_10X11PIXELASPECTRATIO):
+ * its picture is 10/11 of the screen's width. Before pdo_gfx_init. */
+void pdo_gfx_set_tv_pixels(bool on);
 /* Window events between frames (loading, movies): false when the window was
  * closed. */
 bool pdo_gfx_pump_events(void);

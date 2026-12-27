@@ -1,0 +1,21 @@
+--- a/src/kernel/kernel_xbox.c
++++ b/src/kernel/kernel_xbox.c
+@@ -197,6 +197,18 @@
+         }
+         break;
+ 
++    case 0x103:
++        /* XC_FACTORY_AV_REGION: the console's TV standard, NTSC-M at 60 Hz
++         * (XGetVideoStandard takes the second byte: 1). Unhandled it read 0,
++         * a standard no console has, and a title that asks for the TV's
++         * 10:11 pixels in NTSC (Panzer Dragoon Orta) took them for square. */
++        if (ValueLength >= sizeof(ULONG)) {
++            *(PULONG)Value = 0x00400100;
++            if (Type) *Type = 4;
++            if (ResultLength) *ResultLength = sizeof(ULONG);
++        }
++        break;
++
+     case XC_TIMEZONE_BIAS:
+         /* UTC-5 (Eastern Time) in minutes: -300 */
+         if (ValueLength >= sizeof(LONG)) {

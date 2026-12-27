@@ -1,6 +1,6 @@
 # Current state
 
-v0.1.23 (beta, Windows and Linux/Steam Deck; Android a preview, `android/`): Panzer Dragoon Orta plays
+v0.1.24 (beta, Windows and Linux/Steam Deck; Android a preview, `android/`): Panzer Dragoon Orta plays
 through all ten episodes and the ending, with music, movies, saves, bosses
 and Pandora's Box, the original Panzer Dragoon included. Changes are
 listed in `CHANGELOG.md`.
@@ -10,7 +10,7 @@ History and detail: `docs/archive/state-to-v0.1.md` (to the release) and
 ## How it fits together
 
 - `tools/recomp.py`: the USA `default.xbe` -> `gen/` through xboxrecomp
-  v0.13.1 and patches 0001-0050 (`patches/xboxrecomp/`), with seeds for
+  v0.13.1 and patches 0001-0052 (`patches/xboxrecomp/`), with seeds for
   functions the sweep misses (`tools/pdo_seeds.json`; every failed indirect
   call seen in play is seeded). 39 lifter jumps still go to stubs, all from
   data decoded as code.
@@ -43,8 +43,8 @@ History and detail: `docs/archive/state-to-v0.1.md` (to the release) and
   <-> wide at the next start. In `d3d_hle.c` the HUD routine's sprites are
   squeezed back (`hud_squeeze`; HUD Edges sends corner pieces to the
   sides, but not with the cutscene bars or 20 frames of a full-screen
-  backdrop, `hud_menu`: lightning flashes last 11-14) and the cutscene
-  bars are dropped (`cutscene_bars`). The log says when Edges stops and
+  backdrop, `hud_menu`: lightning flashes last 11-14) and at 21:9 the
+  cutscene bars are dropped (`cutscene_bars`). The log says when Edges stops and
   why, and what became of the bars. Fit Zoom crops the HUD with the rest.
   Rumble is passed through (XInputSetState).
 - Lossless Scaling frame generation (experimental): `lib/lsfg` (lsfg-vk and
@@ -93,11 +93,12 @@ offsets and the nearest game function (`sub_XXXXXXXX`), no symbols needed.
    `pipelines.vkcache` (Vulkan pipeline cache, `patches/SDL/0002`).
    Issue 10 (dirty disc at the episode 7 boss after a long session): heap
    overflow area (patch 0041), to confirm in a full play on Windows.
-4. Steam Deck movies at 20 fps (issue 11). On Windows the same was MSVC
-   leaving the huge generated functions (the movie decoder) unoptimised,
-   fixed with /d2OptimizeHugeFunctions (v0.1.6). The Deck builds with GCC,
-   which has no such limit: if it persists, F11 during a movie shows which
-   thread is busy.
+4. Movies at 15-20 fps on slow PCs (issues 11 and 80, an i3 at 2.3 GHz):
+   the lifted MMX/SSE operations were C loops that MSVC and the release's
+   GCC 11 (-O2) do not vectorise; the picture's colour conversion
+   (0x00254520, 0x00254A30) took 6-10 ms a frame here, 0.4 ms with
+   patch 0052 (SSE2 on x86-64; ARM keeps the loops). Results are bit for
+   bit the same. To confirm by both reporters.
 5. Android (`android/`, `android/PLAN.md`): touch controls, pd1, other
    GPUs' fallbacks and a custom GPU driver (Turnip, libadrenotools) are in;
    on the RP6 with Turnip, 4x with 4x MSAA holds 60 fps, and interpolation
@@ -152,10 +153,12 @@ offsets and the nearest game function (`sub_XXXXXXXX`), no symbols needed.
    (`stereo_hud`). `PDO_STEREO_DEBUG=1`: flat parts magenta, depth gray.
    pd1 stays flat (no depth); the owner chose not to fake it.
 10. Aspect 16:10 (issue 59; the 16:9 mode narrowed, HUD sprites widened
-   about their edge in `hud_squeeze`) and Display > Black bars: Zoom
-   (issue 61; the window pass zooms 480/448 past the game's 16-line bars,
-   only on frames of the 3D view with no pause menu, `sub_0004DEC0_enter`;
-   a taller view was judged to risk pop-in at the edges). Both on main.
+   about their edge in `hud_squeeze`) and Display > Black bars:
+   Original is the console's picture (10/11 of the screen's width,
+   `tv_pixels`; patch 0051; cutscene letterbox up to 16:9), Removed zooms
+   play and cutscenes 11/10 (`sub_0004DEC0` marks them, and draws the view
+   that much larger under the pause menu) and only widens menus and movies.
+   Measured against photos of a console; confirmed in the game on Windows.
    Issue 60, no dragon on a Mali-G57: its logs show all three background
    makers stuck (35 s and more) on the interpreters' pipelines, the
    dragon's draws waiting behind. Now fs_wait on Mali from the start, and
