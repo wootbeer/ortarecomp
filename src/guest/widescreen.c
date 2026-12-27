@@ -163,25 +163,13 @@ void pdo_widescreen_frame(void)
  * comes here only while that view is on (0x0004A760): 0x0004A6C0 turns it
  * on as an episode or sub scenario starts (and for the two players of
  * event cutscenes, scenes 87-92), 0x0004A730 off as it is left. The title,
- * the menus, the results and the movies draw without it. The pause menu
- * (0x0047BE3C, its object while it is open) is drawn over the view, which
- * still shows as the menu opens and closes. Its frame is not zoomed in the
- * window (the menu's edges would be cut off), so the view and its bars are
- * drawn that much larger instead: the picture stays as it was in play. */
-#define PAUSE_MENU 0x0047BE3Cu
-
+ * the menus, the results and the movies draw without it. The pause menu is
+ * drawn over the view, which still shows as the menu opens and closes, so
+ * its frames count too: the menu grows by the same 7%, its nearest items
+ * twice as far from the edges as what goes off them. */
 extern void sub_0004DEC0_gen(void);
 void sub_0004DEC0(void)
 {
-    float x, y;
-
-    if (!MEM32(PAUSE_MENU)) {
-        pdo_gfx_mark_barred();
-        sub_0004DEC0_gen();
-        return;
-    }
-    pdo_gfx_view_zoom(&x, &y);
-    pdo_d3d_screen_zoom(x, y);
+    pdo_gfx_mark_barred();
     sub_0004DEC0_gen();
-    pdo_d3d_screen_zoom(1.0f, 1.0f);
 }

@@ -387,6 +387,13 @@ virtual addresses in the USA `default.xbe`.
   message, start, end; -1 ends it). The time is rdtsc since the movie began
   (0x001AF5F0, read through 0x00291930), not the movie's own: a hold is
   taken off it (`src/guest/movie_text.c`).
+- CRI's file server (0x00237DC0) reads a movie 1 MB at a time with
+  overlapped reads (an event, no APC), issued under CRI's lock, and polls
+  them (0x00237CE0: GetOverlappedResult, 0x3E4 while pending). Our kernel
+  does them on a thread (patch 0053; `RECOMP_BACKGROUND_READS=0` to
+  compare): done in the call, a disk needing 0.8 s a MB gave 18 fps.
+- A movie's loop hands over 30 frames a second, not 60: anything that
+  drops every other frame must go by time (`skip_odd_frame`).
 - 5.1 soundtracks (opening_bs, ins1_bs, ins2_bs .aix): CRI routes one
   stereo buffer per stream (front to mixbin 0, back to 4, centre/LFE to 2)
   as the movie starts. Nothing marks the movie's end, and in play with 5.1

@@ -1,5 +1,33 @@
 # Changelog
 
+## v0.1.25 (beta)
+
+### Changed
+
+- Display > Black bars: Removed is now Reduced, as thin bars stay at the
+  sides, and it no longer cuts anything off or stretches anything. In play
+  and cutscenes the picture is zoomed 7%, just past the bars above and
+  below, in its own shape; it was 10%, which cut some of the top and bottom
+  off. Menus and movies keep their shape and side bars; they were widened
+  by 10%. Fit to window: Zoom or Stretch still fills the whole window.
+- The first start makes most of the game's shaders ready in the background,
+  from a recorded list of settings, instead of each as it first appears.
+- An update that changes the renderer's shaders no longer brings the first
+  time's stutter back: what your game has used is remembered (setups.bin in
+  the data folder) and made again in the background at the start.
+
+### Fixed
+
+- With Display > Frame rate at 30, movies played at 15 fps: the option
+  showed every other frame, and movies have only 30 a second. They play at
+  their own 30 now (issue 80).
+- A slow or busy disk no longer slows movies down. The game reads them in
+  the background, 1 MB at a time; here it stood still for each read.
+- Very quick taps of a key, mouse button or controller button are no longer
+  lost. The game looks at what is held 60 times a second (the original
+  Panzer Dragoon 20), and a press and release between two looks was never
+  seen: of 8 ms taps, about half in Orta and five in six in the original.
+
 ## v0.1.24 (beta)
 
 ### Changed

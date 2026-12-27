@@ -1,0 +1,191 @@
+--- a/src/kernel/kernel_bridge.c
++++ b/src/kernel/kernel_bridge.c
+@@ -756,6 +756,7 @@
+  * referenced by tagged 32-bit tokens. */
+ static void   bridge_write_handle(uint32_t handle_va, HANDLE h);
+ static HANDLE bridge_take_handle(uint32_t token);
++static void bg_read_drain(uint32_t token);
+ 
+ static void bridge_NtClose(void)
+ {
+@@ -766,6 +767,7 @@
+         fflush(stderr);
+     }
+ 
++    bg_read_drain(raw_handle);
+     bridge_forget_async_handle(raw_handle);
+ 
+     /* Close real handles but skip fake/synthetic ones */
+@@ -3667,6 +3669,138 @@
+     return on;
+ }
+ 
++/* Background reads: an overlapped read (asynchronous handle, an event, a
++ * byte offset, no APC) done on a host thread while the title goes on, as the
++ * console's disc does it. Done inside the call instead, a slow disk stops the
++ * caller for as long as the read takes, and with it every thread waiting for
++ * a lock the caller holds. Panzer Dragoon Orta's CRI middleware issues its
++ * movies' 1 MB reads under its own lock and polls them (ERROR_IO_INCOMPLETE):
++ * from a slow disk the whole game stopped with each one.
++ *
++ * The call returns STATUS_PENDING; the status block, then the event, say when
++ * it is done. One thread, first come first served, as one disc would. Opt-in
++ * (RECOMP_BACKGROUND_READS): the title must handle STATUS_PENDING. */
++#define BG_READ_MAX 16
++static struct bg_read {
++    HANDLE file, event;
++    uint32_t file_token, event_token, iostatus, buffer_va, length, caller;
++    LARGE_INTEGER offset;
++} s_bg_read[BG_READ_MAX];
++static unsigned s_bg_head, s_bg_count;      /* the head one is being read */
++static HANDLE s_bg_wake;
++static SRWLOCK s_bg_lock = SRWLOCK_INIT;
++
++static DWORD WINAPI bg_read_thread(LPVOID unused)
++{
++    (void)unused;
++    for (;;) {
++        struct bg_read r;
++        XBOX_IO_STATUS_BLOCK ios;
++        const uint8_t *p;
++        uint32_t got;
++        int any;
++
++        AcquireSRWLockExclusive(&s_bg_lock);
++        any = s_bg_count > 0;
++        r = s_bg_read[s_bg_head];
++        ReleaseSRWLockExclusive(&s_bg_lock);
++        if (!any) {
++            WaitForSingleObject(s_bg_wake, INFINITE);
++            continue;
++        }
++
++        memset(&ios, 0, sizeof(ios));
++        xbox_NtReadFile(r.file, NULL, NULL, NULL, &ios,
++                        XBOX_TO_NATIVE(r.buffer_va), r.length, &r.offset);
++        got = (uint32_t)ios.Information;
++        p = (const uint8_t *)XBOX_TO_NATIVE(r.buffer_va);
++        fprintf(stderr, "  [READ] from=0x%08X ev=%08X background @%lld want=%u got=%u st=0x%08X  %02X %02X %02X %02X\n",
++                r.caller, r.event_token, (long long)r.offset.QuadPart, r.length,
++                got, (uint32_t)ios.Status,
++                got > 0 ? p[0] : 0, got > 1 ? p[1] : 0,
++                got > 2 ? p[2] : 0, got > 3 ? p[3] : 0);
++        fflush(stderr);
++        bridge_write_iostatus(r.iostatus, ios.Status, got);
++        SetEvent(r.event);
++
++        /* Only now may its handles be closed (bg_read_drain). */
++        AcquireSRWLockExclusive(&s_bg_lock);
++        s_bg_head = (s_bg_head + 1) % BG_READ_MAX;
++        s_bg_count--;
++        ReleaseSRWLockExclusive(&s_bg_lock);
++    }
++}
++
++/* Queue NtReadFile's request; 0 if it is to be done in the call. */
++static int bg_read_start(HANDLE file, uint32_t length, const LARGE_INTEGER *offset)
++{
++    static int on = -1;
++    HANDLE event;
++    int queued = 0;
++
++    if (on < 0) {
++        const char *e = getenv("RECOMP_BACKGROUND_READS");
++        on = e && *e == '1';
++    }
++    if (!on || !offset || offset->QuadPart < 0 || !STACK_ARG(1) || STACK_ARG(2)
++        || !STACK_ARG(4) || !bridge_handle_is_async(STACK_ARG(0))
++        || bridge_partition_handle(STACK_ARG(0)))
++        return 0;
++    event = bridge_resolve_handle(STACK_ARG(1));
++    if (!file || !event)
++        return 0;
++
++    AcquireSRWLockExclusive(&s_bg_lock);
++    if (!s_bg_wake) {
++        HANDLE t;
++        s_bg_wake = CreateEventA(NULL, FALSE, FALSE, NULL);
++        t = s_bg_wake ? CreateThread(NULL, 0, bg_read_thread, NULL, 0, NULL) : NULL;
++        if (t)
++            CloseHandle(t);
++        else
++            on = 0;
++    }
++    if (on && s_bg_count < BG_READ_MAX) {
++        struct bg_read *r = &s_bg_read[(s_bg_head + s_bg_count) % BG_READ_MAX];
++        r->file = file;
++        r->event = event;
++        r->file_token = STACK_ARG(0);
++        r->event_token = STACK_ARG(1);
++        r->iostatus = STACK_ARG(4);
++        r->buffer_va = STACK_ARG(5);
++        r->length = length;
++        r->caller = g_xbox_kernel_caller;
++        r->offset = *offset;
++        ResetEvent(event);              /* as the kernel does on issue */
++        bridge_write_iostatus(r->iostatus, STATUS_PENDING, 0);
++        s_bg_count++;
++        queued = 1;
++    }
++    ReleaseSRWLockExclusive(&s_bg_lock);
++    if (queued)
++        SetEvent(s_bg_wake);
++    return queued;
++}
++
++/* NtClose: a read still using this handle finishes first. */
++static void bg_read_drain(uint32_t token)
++{
++    for (;;) {
++        unsigned i;
++        int busy = 0;
++        AcquireSRWLockShared(&s_bg_lock);
++        for (i = 0; i < s_bg_count; i++) {
++            const struct bg_read *r = &s_bg_read[(s_bg_head + i) % BG_READ_MAX];
++            if (token && (r->file_token == token || r->event_token == token))
++                busy = 1;
++        }
++        ReleaseSRWLockShared(&s_bg_lock);
++        if (!busy)
++            return;
++        Sleep(1);
++    }
++}
++
+ /* ── NtReadFile (ordinal 219, 8 args = 32 bytes) ──────── */
+ static void bridge_NtReadFile(void)
+ {
+@@ -3690,6 +3824,10 @@
+         off.HighPart = (LONG)BRIDGE_MEM32(offset_va + 4);
+         poff = &off;
+     }
++    if (bg_read_start(handle, length, poff)) {
++        g_eax = STATUS_PENDING;
++        return;
++    }
+     g_eax = (uint32_t)xbox_NtReadFile(handle, NULL, NULL, NULL, &ios,
+                 XBOX_TO_NATIVE(buffer_va), length, poff);
+ 
+--- a/src/kernel/kernel_file.c
++++ b/src/kernel/kernel_file.c
+@@ -1027,10 +1027,16 @@
+         return STATUS_INVALID_HANDLE;
+     }
+ 
+-    if (ByteOffset && ByteOffset->QuadPart >= 0)
+-        lseek(fd, (off_t)ByteOffset->QuadPart, SEEK_SET);
+-
+-    ssize_t n = read(fd, Buffer, Length);
++    ssize_t n;
++    if (ByteOffset && ByteOffset->QuadPart >= 0) {
++        /* Not lseek and read: a background read (kernel_bridge.c) can be
++         * using the same file. */
++        n = pread(fd, Buffer, Length, (off_t)ByteOffset->QuadPart);
++        if (n >= 0)
++            lseek(fd, (off_t)ByteOffset->QuadPart + n, SEEK_SET);
++    } else {
++        n = read(fd, Buffer, Length);
++    }
+     if (n < 0) {
+         XBOX_TRACE(XBOX_LOG_FILE, "NtReadFile(handle=%p) errno=%d", FileHandle, errno);
+         IoStatusBlock->Status = STATUS_UNSUCCESSFUL;

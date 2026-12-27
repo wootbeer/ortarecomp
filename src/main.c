@@ -35,6 +35,7 @@
 #include "guest/guest.h"
 #include "guest/program.h"
 #include "gfx/renderer.h"
+#include "gfx/shader_store.h"
 #endif
 
 #include <SDL3/SDL.h>
@@ -87,6 +88,7 @@ static const char help_text[] =
     "  --data-dir DIR      settings, saves and caches in DIR, for this run\n"
     "                      (--save-dir is the same)\n"
     "  --log-dir DIR       the logs in DIR, for this run\n"
+    "  --shader-list NAME  write the shader settings used into NAME-orta.txt\n"
     "\n"
     "Any setting, for this run only (not saved): --NAME VALUE or --NAME=VALUE\n"
     "  --scale 1-8 (or 1.5x...)   --msaa 1|2|4|8      --fxaa 0|1\n"
@@ -146,6 +148,8 @@ static bool parse_args(int argc, char **argv, options *o)
             o->log_dir = argv[++i];
         else if (strcmp(argv[i], "--program") == 0 && i + 1 < argc)
             o->program = argv[++i];
+        else if (strcmp(argv[i], "--shader-list") == 0 && i + 1 < argc)
+            pdo_shaders_record_to(argv[++i]);
         else if (strcmp(argv[i], "--launch-data") == 0 && i + 1 < argc)
             o->launch_data = argv[++i];
         else if (strcmp(argv[i], "--restarted") == 0)

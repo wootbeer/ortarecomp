@@ -22,7 +22,7 @@ one function by address or name instead.
 - **xboxrecomp patches must not overlap.** `recomp.py` and CMake decide a
   patch is applied with `git apply --reverse --check`, one patch at a time.
   To change lines an earlier patch added, edit that patch instead.
-  There are 52 now (0001-0052).
+  There are 53 now (0001-0053).
 - **Third-party projects** (Cxbx-Reloaded, xemu, the JSRF Decompilation,
   other ports): facts only, no code. Symbol databases and listings are read
   from a local clone at run time, never committed. Our own GPL code from
@@ -105,5 +105,9 @@ own code.
 - `src/pd1/`: pd1's overrides (pd1 addresses)
 - `src/gfx/`, `src/audio/`: renderer, launcher/menu overlay, mixer
 - `tools/package.py`: release zip; `tools/make_icon.py`: the app icon
+- `src/gfx/shader_store.c`: what our shaders were made from, kept for
+  updates (`setups.bin`), and `shader_list.inc`, draw settings recorded with
+  `--shader-list NAME` and merged by `tools/shader_list.py` (settings and
+  creation order only, nothing of the game's: the owner agreed to ship it)
 - `tools/check_menu_text.py`: run after changing menu labels, values or help
 - `external/xboxrecomp`, `external/SDL`: pinned submodules

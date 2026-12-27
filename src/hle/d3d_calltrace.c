@@ -86,5 +86,4 @@ void sub_002BB2F0_enter(void) { d3d_trace_call(0x002BB2F0u, "D3D_EnumAdapterMode
 void sub_002BB450_enter(void) { d3d_trace_call(0x002BB450u, "D3D_GetDeviceCaps", 3); }
 void sub_002BB480_enter(void) { d3d_trace_call(0x002BB480u, "D3D_CheckDeviceFormat", 6); }
 void sub_002BB500_enter(void) { d3d_trace_call(0x002BB500u, "?", 5); }
-void sub_002BB560_enter(void) { d3d_trace_call(0x002BB560u, "D3DDevice_CreatePixelShader", 2); }
 void sub_002BB5B0_enter(void) { d3d_trace_call(0x002BB5B0u, "D3DDevice_DeletePixelShader", 1); }

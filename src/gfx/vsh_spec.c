@@ -303,6 +303,25 @@ void pdo_fs_spec_blob(const pdo_ff_uniforms *u, bool combiners, int32_t out[PDO_
     out[B_FOG + 1] = u->fog_mode[0] ? u->fog_mode[1] : 0;
 }
 
+void pdo_fs_spec_pixel(const uint32_t *def, int32_t *out)
+{
+    /* The definition's words: d3d_hle.c, where a draw's are read. */
+    int count = (int)(def[53] & 0xFF);
+
+    memset(out, 0, (PDO_FS_SPEC_WORDS - B_RGBIN) * sizeof *out);
+    out -= B_RGBIN;
+    for (int i = 0; i < count && i < 8; i++) {
+        out[B_RGBIN + i] = (int32_t)def[34 + i];
+        out[B_RGBOUT + i] = (int32_t)def[45 + i];
+        out[B_AIN + i] = (int32_t)def[i];
+        out[B_AOUT + i] = (int32_t)def[26 + i];
+    }
+    out[B_FINAL] = (int32_t)def[8];
+    out[B_FINAL + 1] = (int32_t)def[9];
+    out[B_FINAL + 2] = (int32_t)def[53];
+    out[B_FINAL + 3] = (int32_t)def[54];
+}
+
 static void put_ivec4s(sbuf *b, const char *name, const int32_t *w, int n)
 {
     put(b, "const ivec4 %s[%d] = ivec4[%d](", name, n, n);
@@ -534,6 +553,7 @@ uint64_t pdo_vsh_spec_key(const uint32_t *code, uint32_t count)
 typedef struct {
     uint64_t key;
     int      state;             /* 0 waiting, 1 ready, -1 failed */
+    bool     ahead;             /* waiting, but no draw does (pdo_vsh_spec_ahead) */
     int      kind;              /* 0 a vertex program, 1 a fragment setup, 2 a program's compute variant */
     uint32_t *code, count;      /* while waiting: the program (count instructions), or the setup */
     uint32_t *spv;
@@ -544,6 +564,7 @@ static SDL_Mutex *lock;
 static SDL_Condition *wake;
 static SDL_Thread *worker;
 static bool quitting, enabled_known, enabled;
+static bool asking_ahead;       /* render thread */
 static entry *entries;
 static uint32_t nentries, cap_entries;
 static uint32_t n_made, n_failed, n_pending, n_logged;
@@ -714,8 +735,8 @@ static int SDLCALL work(void *unused)
     SDL_LockMutex(lock);
     while (!quitting) {
         entry *e = NULL;
-        for (uint32_t i = 0; i < nentries && !e; i++)
-            if (entries[i].state == 0)
+        for (uint32_t i = 0; i < nentries && (!e || e->ahead); i++)
+            if (entries[i].state == 0 && (!e || !entries[i].ahead))
                 e = &entries[i];
         if (!e) {
             SDL_WaitCondition(wake, lock);
@@ -787,6 +808,11 @@ bool pdo_vsh_spec_enabled(void)
     return enabled;
 }
 
+void pdo_vsh_spec_ahead(bool ahead)
+{
+    asking_ahead = ahead;
+}
+
 static bool start(void)
 {
     if (worker)
@@ -813,6 +839,7 @@ static entry *add(uint64_t key)
     }
     memset(&entries[nentries], 0, sizeof *entries);
     entries[nentries].key = key;
+    entries[nentries].ahead = asking_ahead;
     return &entries[nentries++];
 }
 
@@ -837,6 +864,8 @@ int pdo_vsh_spec_get(uint64_t key, const uint32_t *code, uint32_t count,
             e->state = -1;
         }
     }
+    if (e && !asking_ahead)
+        e->ahead = false;
     state = e ? e->state : -1;
     if (state == 1) {
         *spv = e->spv;
@@ -868,6 +897,8 @@ int pdo_vsh_comp_get(uint64_t vkey, const uint32_t *code, uint32_t count, const 
             e->state = -1;
         }
     }
+    if (e && !asking_ahead)
+        e->ahead = false;
     state = e ? e->state : -1;
     if (state == 1) {
         *spv = e->spv;
@@ -897,6 +928,8 @@ int pdo_fs_spec_get(uint64_t key, const int32_t *w, const uint32_t **spv, size_t
             e->state = -1;
         }
     }
+    if (e && !asking_ahead)
+        e->ahead = false;
     state = e ? e->state : -1;
     if (state == 1) {
         *spv = e->spv;
@@ -1005,6 +1038,8 @@ void pdo_vsh_spec_counts(uint32_t *made, uint32_t *failed, uint32_t *pending, do
 void pdo_vsh_spec_quit(void) {}
 
 bool pdo_fs_spec_enabled(void) { return false; }
+
+void pdo_vsh_spec_ahead(bool ahead) { (void)ahead; }
 
 int pdo_vsh_comp_get(uint64_t vkey, const uint32_t *code, uint32_t count, const uint32_t **spv, size_t *bytes)
 {

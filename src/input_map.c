@@ -35,13 +35,117 @@ static SDL_SpinLock mouse_lock;
 static float mouse_dx, mouse_dy;
 static SDL_AtomicInt mouse_held;
 
+/* Taps (input_map.h). at: when the press came, 0 none. A read takes it for
+ * its game frame (taken: that frame + 1, taken_at). seen: when a read last
+ * found it held; a press from before that has been read already (its event
+ * can come late: renderer.c take_mouse_motion pumps them without handling
+ * them). */
+typedef struct { Uint64 at, seen, taken, taken_at; } tap;
+/* A tap is dropped when no read takes it in this time, so none comes out as
+ * the game starts reading again (after a load), and it lasts no longer while
+ * the game reads on without showing frames. */
+#define TAP_NS    100000000ull
+#define TAP_MOUSE 6
+#define TAP_PADS  8         /* controllers */
+static SDL_SpinLock tap_lock;
+static tap key_taps[SDL_SCANCODE_COUNT], mouse_taps[TAP_MOUSE];
+static struct { SDL_JoystickID id; tap b[SDL_GAMEPAD_BUTTON_COUNT]; } pad_taps[TAP_PADS];
+
+/* Under tap_lock. A controller's place, a free one when add. */
+static tap *tap_of(int kind, SDL_JoystickID pad, int what, bool add)
+{
+    if (what < 0)
+        return NULL;
+    if (kind == PDO_TAP_KEY)
+        return what < SDL_SCANCODE_COUNT ? &key_taps[what] : NULL;
+    if (kind == PDO_TAP_MOUSE)
+        return what < TAP_MOUSE ? &mouse_taps[what] : NULL;
+    if (!pad || what >= SDL_GAMEPAD_BUTTON_COUNT)
+        return NULL;
+    for (int i = 0; i < TAP_PADS; i++)
+        if (pad_taps[i].id == pad)
+            return &pad_taps[i].b[what];
+    for (int i = 0; add && i < TAP_PADS; i++)
+        if (!pad_taps[i].id) {
+            pad_taps[i].id = pad;
+            return &pad_taps[i].b[what];
+        }
+    return NULL;
+}
+
+static void drop_taps(int kind)
+{
+    SDL_LockSpinlock(&tap_lock);
+    for (int i = 0; kind == PDO_TAP_KEY && i < SDL_SCANCODE_COUNT; i++)
+        key_taps[i].at = 0;
+    for (int i = 0; kind == PDO_TAP_MOUSE && i < TAP_MOUSE; i++)
+        mouse_taps[i].at = 0;
+    for (int i = 0; kind == PDO_TAP_PAD && i < TAP_PADS; i++)
+        for (int b = 0; b < SDL_GAMEPAD_BUTTON_COUNT; b++)
+            pad_taps[i].b[b].at = 0;
+    SDL_UnlockSpinlock(&tap_lock);
+}
+
+void pdo_input_taps_drop(void)
+{
+    drop_taps(PDO_TAP_KEY);
+    drop_taps(PDO_TAP_MOUSE);
+    drop_taps(PDO_TAP_PAD);
+}
+
+void pdo_input_tap_event(const SDL_Event *ev)
+{
+    tap *t = NULL;
+
+    SDL_LockSpinlock(&tap_lock);
+    if (ev->type == SDL_EVENT_KEY_DOWN && !ev->key.repeat)
+        t = tap_of(PDO_TAP_KEY, 0, (int)ev->key.scancode, true);
+    else if (ev->type == SDL_EVENT_MOUSE_BUTTON_DOWN && SDL_GetAtomicInt(&mouse_held) == 1)
+        t = tap_of(PDO_TAP_MOUSE, 0, ev->button.button, true);  /* the game's (pdo_mouse_buttons) */
+    else if (ev->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN)
+        t = tap_of(PDO_TAP_PAD, ev->gbutton.which, ev->gbutton.button, true);
+    else if (ev->type == SDL_EVENT_GAMEPAD_REMOVED)
+        for (int i = 0; i < TAP_PADS; i++)
+            if (pad_taps[i].id == ev->gdevice.which)
+                SDL_zero(pad_taps[i]);
+    if (t) {
+        t->at = ev->common.timestamp ? ev->common.timestamp : 1;
+        t->taken = 0;
+    }
+    SDL_UnlockSpinlock(&tap_lock);
+}
+
+bool pdo_input_tapped(int kind, SDL_JoystickID pad, int what, bool held, uint64_t frame)
+{
+    Uint64 now = SDL_GetTicksNS();
+    bool on = false;
+    tap *t;
+
+    SDL_LockSpinlock(&tap_lock);
+    t = tap_of(kind, pad, what, held);
+    if (t && t->at) {
+        if (!t->taken && (held || (t->at > t->seen && now < t->at + TAP_NS))) {
+            t->taken = frame + 1;
+            t->taken_at = now;
+        }
+        on = t->taken == frame + 1 && now < t->taken_at + TAP_NS;
+        if (!on)
+            t->at = 0;
+    }
+    if (t && held)
+        t->seen = now;
+    SDL_UnlockSpinlock(&tap_lock);
+    return on;
+}
+
 void pdo_mouse_set_captured(bool on)
 {
     /* 2: just taken -- the buttons count once they have all been let go
      * (the click that took the mouse is not a press in the game). */
-    if (!on)
+    if (!on) {
         SDL_SetAtomicInt(&mouse_held, 0);
-    else
+        drop_taps(PDO_TAP_MOUSE);
+    } else
         SDL_CompareAndSwapAtomicInt(&mouse_held, 0, 2);
 }
 
