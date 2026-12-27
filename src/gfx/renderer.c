@@ -8269,11 +8269,16 @@ void pdo_gfx_game_finished(void)
  * and 60, and half its work. The game still runs at 60; an odd frame is left
  * where the game thread hands frames over, so the next one replaces it and
  * carries its texture uploads, as for any frame not drawn. One waiting over
- * 40 ms (the game paused or loading), a capture or a screenshot is shown. pd1
- * keeps its own 20 fps, each frame three vblanks. */
+ * 40 ms (the game paused or loading), a capture or a screenshot is shown, and
+ * so is one that already comes 25 ms or more after the last one shown: the
+ * movies are 30 fps themselves, and half of that was 15. pd1 keeps its own
+ * 20 fps, each frame three vblanks. */
+static Uint64 shown_stamp;      /* the last frame taken to show; main thread */
+
 static bool skip_odd_frame(const frame_data *f, bool cap30)
 {
     return cap30 && (f->frame & 1) && !shot_frame(f)
+           && f->stamp < shown_stamp + 25000000ull
            && !(f->frame >= capture_frame && f->frame < capture_frame + capture_seq)
            && SDL_GetTicksNS() - f->stamp < 40000000ull;
 }
@@ -8470,6 +8475,7 @@ void pdo_gfx_main_loop(void)
         f = ready && !skip_odd_frame(ready, cap30) ? ready : NULL;
         if (f) {
             ready = NULL;
+            shown_stamp = f->stamp;
             /* Held from here: while this thread waits for the pairing below,
              * a frame handed over meanwhile must not get f from free_frame
              * and record into it. */

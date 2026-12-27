@@ -105,6 +105,18 @@ bool pdo_guest_init(const void *xbe_data, size_t xbe_size,
 #endif
     }
 
+    /* Overlapped file reads in the background, as the console does them: CRI
+     * reads the movies 1 MB at a time under its lock, and read inside the
+     * call from a slow disk each one stopped the game (movies at 15-20 fps).
+     * Set RECOMP_BACKGROUND_READS=0 to compare. */
+    if (!getenv("RECOMP_BACKGROUND_READS")) {
+#ifdef _WIN32
+        _putenv_s("RECOMP_BACKGROUND_READS", "1");
+#else
+        setenv("RECOMP_BACKGROUND_READS", "1", 1);
+#endif
+    }
+
     if (!xbox_MemoryLayoutInit(xbe_data, xbe_size)) {
         SDL_Log("guest: could not map the Xbox address space");
         return false;

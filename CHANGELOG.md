@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- With Display > Frame rate at 30, movies played at 15 fps: the option
+  showed every other frame, and movies have only 30 a second. They play at
+  their own 30 now (issue 80).
+- A slow or busy disk no longer slows movies down. The game reads them in
+  the background, 1 MB at a time; here it stood still for each read.
+
 ## v0.1.24 (beta)
 
 ### Changed
