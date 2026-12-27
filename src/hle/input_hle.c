@@ -411,13 +411,23 @@ static void read_port(int port, pad_state *s)
         /* With Alt held, Enter is the fullscreen toggle (renderer.c), not a button. */
         bool alt = (SDL_GetModState() & SDL_KMOD_ALT) != 0;
         SDL_MouseButtonFlags mb = k ? pdo_mouse_buttons() : 0;
+        uint64_t frame = pdo_gfx_frame_count();
         for (int i = 0; i < PDO_IN_COUNT; i++) {
             int level = pdo_input_pad_level(g, bind[i].pad);
-            if (bind[i].mouse && (mb & SDL_BUTTON_MASK(bind[i].mouse)))
+            /* Held, or tapped since the last read (input_map.h). */
+            if (g && bind[i].pad >= 0 && bind[i].pad < PDO_PAD_AXIS &&
+                pdo_input_tapped(PDO_TAP_PAD, SDL_GetGamepadID(g), bind[i].pad, level != 0, frame))
                 level = 255;
-            if (k && bind[i].key != SDL_SCANCODE_UNKNOWN && k[bind[i].key] &&
-                !(alt && bind[i].key == SDL_SCANCODE_RETURN))
-                level = 255;
+            if (k && bind[i].mouse) {
+                bool held = (mb & SDL_BUTTON_MASK(bind[i].mouse)) != 0;
+                if (pdo_input_tapped(PDO_TAP_MOUSE, 0, bind[i].mouse, held, frame) || held)
+                    level = 255;
+            }
+            if (k && bind[i].key != SDL_SCANCODE_UNKNOWN && !(alt && bind[i].key == SDL_SCANCODE_RETURN)) {
+                bool held = k[bind[i].key];
+                if (pdo_input_tapped(PDO_TAP_KEY, 0, bind[i].key, held, frame) || held)
+                    level = 255;
+            }
             if (xb[i].ab >= 0) {
                 if (level > s->analog[xb[i].ab])
                     s->analog[xb[i].ab] = (uint8_t)level;

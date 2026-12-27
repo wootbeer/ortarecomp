@@ -47,6 +47,19 @@ void pdo_mouse_take(float *dx, float *dy);
 void pdo_mouse_set_captured(bool on);
 SDL_MouseButtonFlags pdo_mouse_buttons(void);    /* none while not captured */
 
+/* Taps: a press and its release can both come between two of the game's
+ * reads, which look at what is held. Each press is noted as its event is
+ * handled (renderer.c, what the menu did not use) and the binding counts as
+ * pressed in the next read, and the game frame's others, whatever is held.
+ * Drop: the menu open, the window no longer in front. */
+void pdo_input_tap_event(const SDL_Event *ev);
+void pdo_input_taps_drop(void);
+/* Whether a binding's key, mouse button or controller button (what: its
+ * number; pad: the controller) was tapped and not read yet; held: whether
+ * it is held now. Game thread, once for each read; frame: the game's. */
+enum { PDO_TAP_KEY, PDO_TAP_MOUSE, PDO_TAP_PAD };
+bool pdo_input_tapped(int kind, SDL_JoystickID pad, int what, bool held, uint64_t frame);
+
 /* Settings file lines (config.c): key_<button>=<key name>,
  * pad_<button>=<controller input name>. */
 bool pdo_input_load_line(const char *name, const char *value);

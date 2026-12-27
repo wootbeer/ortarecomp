@@ -6045,8 +6045,11 @@ bool pdo_gfx_pump_events(void)
             pdo_mouse_add(ev.motion.xrel, ev.motion.yrel);
         if (ev.type == SDL_EVENT_KEY_DOWN && ev.key.key == SDLK_ESCAPE && !pdo_overlay_open())
             mouse_released = true;      /* Escape gives the mouse back */
+        bool takes_mouse = mouse_released && ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
         if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN || ev.type == SDL_EVENT_WINDOW_FOCUS_LOST)
             mouse_released = false;     /* a click (or coming back) takes it again */
+        if (ev.type == SDL_EVENT_WINDOW_FOCUS_LOST)
+            pdo_input_taps_drop();
         /* Remember the window (saved when the game closes, see note_quit):
          * its place and size when neither fullscreen nor maximized. */
         if ((ev.type == SDL_EVENT_WINDOW_MOVED || ev.type == SDL_EVENT_WINDOW_RESIZED ||
@@ -6084,7 +6087,11 @@ bool pdo_gfx_pump_events(void)
             capture_frame = frames + 2;
             SDL_Log("capture: frame %llu", (unsigned long long)capture_frame);
         }
+        if (!takes_mouse)
+            pdo_input_tap_event(&ev);   /* quick presses, for input_hle.c */
     }
+    if (pdo_overlay_open())
+        pdo_input_taps_drop();
     if (window) {
         /* The game has the mouse (hidden, held in the window) for mouse
          * aim while it is the window in front and the options are shut. */

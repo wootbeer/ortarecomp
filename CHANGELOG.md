@@ -23,6 +23,10 @@
   their own 30 now (issue 80).
 - A slow or busy disk no longer slows movies down. The game reads them in
   the background, 1 MB at a time; here it stood still for each read.
+- Very quick taps of a key, mouse button or controller button are no longer
+  lost. The game looks at what is held 60 times a second (the original
+  Panzer Dragoon 20), and a press and release between two looks was never
+  seen: of 8 ms taps, about half in Orta and five in six in the original.
 
 ## v0.1.24 (beta)
 
