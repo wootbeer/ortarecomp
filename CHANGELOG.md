@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Display > Cutscene bars: the film bars of the in-game (real-time)
+  cutscenes, Original or Removed, whatever Black bars is set to. At 21:9
+  there are none, as before.
+
+### Changed
+
+- Display > Black bars: Reduced no longer takes the film bars off the
+  in-game cutscenes as well. It is about the thin bars in play; Cutscene
+  bars, above, is about the others.
+
+### Fixed
+
+- On long pages of the options menu the chosen line's highlight covered the
+  bottom of the line above.
+
 ## v0.1.25 (beta)
 
 ### Changed

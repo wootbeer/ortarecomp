@@ -95,6 +95,7 @@ static const char help_text[] =
     "  --anisotropy 1|2|4|8|16    --bloom off|low|high\n"
     "  --aspect 4:3|16:9|21:9     --hud-edges 0|1     --fit bars|stretch|zoom\n"
     "  --movie-fit original|bars|stretch|zoom         --soft-filter 0|1\n"
+    "  --zoom-bars 0|1            --cutscene-bars 0|1\n"
     "  --fullscreen 0|1           --vsync on|off|fast --frame-rate 60|30\n"
     "  --shadows high|low         --show-fps 0|1\n"
     "  --frame-interp 0|1         --lsfg-multiplier 1-4  --lsfg-performance 0|1\n"

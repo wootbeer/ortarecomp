@@ -2516,8 +2516,8 @@ static void bars_log(const char *what, uint32_t color, float a, float b)
  * whole frame (to its own texture, then stretched over 640x480), and the
  * band between them is about 2.45:1, so on a 21:9 screen the bars only
  * shrink a picture of the screen's own shape: there they are not drawn
- * (true: drop the draw). Nor on any screen with Display > Black bars:
- * Reduced. The thin strips at the very top and bottom (16
+ * (true: drop the draw). Nor on any screen with Display > Cutscene bars:
+ * Removed. The thin strips at the very top and bottom (16
  * lines, 0x0006A0A8) are in every frame and stay. */
 /* An untextured screen-space draw of a pixel or so of the game's
  * picture both ways: left out. Selecting a main-menu entry leaves one, a
@@ -2560,7 +2560,7 @@ static bool cutscene_bars(uint32_t base, uint32_t stride, uint32_t first, uint32
     float q[2][4], b[4];    /* each quad's x0, y0, x1, y1 */
     int rtw, rth;
 
-    if (count != 8 || (pdo_widescreen_ratio() <= 16.0f / 9.0f + 0.01f && !pdo_settings_get()->zoom_bars) ||
+    if (count != 8 || (pdo_widescreen_ratio() <= 16.0f / 9.0f + 0.01f && pdo_settings_get()->cutscene_bars) ||
         !hud_sprite(base, stride, first, count, b))
         return false;   /* (up to 16:9 they are the film's own frame) */
     target_size(&rtw, &rth);
