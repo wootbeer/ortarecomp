@@ -588,6 +588,20 @@ void pdo_gfx_set_tv_pixels(bool on)
     tv_pixels = on;
 }
 
+/* Display > Black bars: Removed: how much larger the game's view is shown,
+ * across and up, than a menu's frame, which is only widened over the sides'
+ * black (present_to_window). 1 with Original. */
+void pdo_gfx_view_zoom(float *x, float *y)
+{
+    *x = *y = 1.0f;
+    if (!pdo_settings_get()->zoom_bars)
+        return;
+    if (tv_pixels)
+        *y = 11.0f / 10.0f;
+    else
+        *x = *y = 480.0f / 448.0f;
+}
+
 void pdo_gfx_mark_barred(void)
 {
     RECORDING();
@@ -6146,17 +6160,16 @@ static void present_to_window(SDL_GPUCommandBuffer *cmd)
          * above and below: the HUD sits inside that. Only frames that
          * have the bars and are not a menu's (pdo_gfx_mark_barred): the
          * others have black at the sides only, and are widened over it,
-         * so nothing of them is cut off. Window > Stretched fills the
+         * so nothing of them is cut off (the view under the pause menu is
+         * enlarged as it is drawn, sub_0004DEC0). Window > Stretched fills the
          * window across either way. A movie the Movies setting has placed
          * is left alone. */
         if (!(shown_movie && st->movie_fit != PDO_MOVIE_ORIGINAL)) {
             float zx = 1.0f, zy = 1.0f, cx = vp.x + vp.w / 2, cy = vp.y + vp.h / 2;
             if (!st->zoom_bars)
                 zx = st->fit == PDO_FIT_STRETCH ? 1.0f : tv;
-            else if (barred_frame && tv_pixels)
-                zy = 11.0f / 10.0f;
             else if (barred_frame)
-                zx = zy = 480.0f / 448.0f;
+                pdo_gfx_view_zoom(&zx, &zy);
             if (zx != 1.0f || zy != 1.0f) {
                 vp.w = SDL_floorf(vp.w * zx);
                 vp.h = SDL_floorf(vp.h * zy);

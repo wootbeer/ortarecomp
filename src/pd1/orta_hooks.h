@@ -487,8 +487,8 @@
 /* d3d_hle.c:2409: 0x0006A24B is Orta's own game code */
 /* d3d_hle.c:2524: 0x0006A24B is Orta's own game code */
 /* d3d_hle.c:2525: 0x0006A4D6 is Orta's own game code */
-/* d3d_hle.c:2683: 0x000688E3 is Orta's own game code */
-/* d3d_hle.c:2963: 0x004EB1EC -> 0x0098D99C: used alike 4/4 */
+/* d3d_hle.c:2701: 0x000688E3 is Orta's own game code */
+/* d3d_hle.c:2983: 0x004EB1EC -> 0x0098D99C: used alike 4/4 */
 /* dsound_hle.c:489: 0x002CCFD0 -> 0x00237C70: used alike 2/2 */
 /* dsound_hle.c:490: 0x002DE590 -> 0x00249230: used alike 1/1 */
 /* dsound_hle.c:826: 0x002CB022 is Orta's own game code */

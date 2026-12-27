@@ -114,6 +114,8 @@ bool pdo_widescreen_needs_restart(void);
 void pdo_relaunch_restart(void);
 /* Game thread, once a frame: applies a change between 16:9 and 21:9. */
 void pdo_widescreen_frame(void);
+/* d3d_hle.c: screen-space draws to the back buffer, larger about the middle (1, 1: as they are) */
+void pdo_d3d_screen_zoom(float x, float y);
 /* Logs Orta's difficulty when it changes (src/guest/difficulty.c). */
 void pdo_difficulty_frame(void);
 

@@ -427,6 +427,11 @@ as a stage starts (0x00028CF0) and in the event players (scenes 87 and 90),
 0x0004A730 clears it on leaving; menus, title and movies are drawn
 straight to the screen. 0x0047BE3C points to the pause menu while it is
 open (made by 0x001B4200, freed by 0x001B5C00).
+The view goes on being drawn under it, bars and all (0x0004AB60, one quad
+over the whole 640x480): it shows plainly in the opening animation, before
+the items and their dimming come in, and again as the menu closes. The
+menu's state is at +0x134 of the object: 0-1 opening, 4 items coming in, 6
+in use, 0xD going out (Continue), 0xC fading out to leave.
 The low byte of query 15 is 1 when CreateDevice was asked for the TV's
 10:11 pixels (D3DPRESENTFLAG_10X11PIXELASPECTRATIO, Flags at +40 of the
 present parameters), which the display object asks for when the console's

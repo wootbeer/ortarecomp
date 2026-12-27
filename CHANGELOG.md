@@ -12,7 +12,8 @@
 - Display > Black bars: Zoom is now Removed and takes all of them away. In
   play and cutscenes the picture is zoomed evenly past them, like a TV's
   overscan; menus and movies are only widened to the sides, so nothing in
-  them is cut off.
+  them is cut off. The view stays the same as the pause menu opens and
+  closes over it.
 
 ### Fixed
 
