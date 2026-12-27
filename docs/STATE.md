@@ -1,6 +1,6 @@
 # Current state
 
-v0.1.23 (beta, Windows and Linux/Steam Deck; Android a preview, `android/`): Panzer Dragoon Orta plays
+v0.1.24 (beta, Windows and Linux/Steam Deck; Android a preview, `android/`): Panzer Dragoon Orta plays
 through all ten episodes and the ending, with music, movies, saves, bosses
 and Pandora's Box, the original Panzer Dragoon included. Changes are
 listed in `CHANGELOG.md`.
@@ -157,8 +157,8 @@ offsets and the nearest game function (`sub_XXXXXXXX`), no symbols needed.
    Original is the console's picture (10/11 of the screen's width,
    `tv_pixels`; patch 0051; cutscene letterbox up to 16:9), Removed zooms
    play and cutscenes 11/10 (`sub_0004DEC0` marks them, and draws the view
-   that much larger under the pause menu) and only widens menus and movies. Measured against photos of a console; not yet
-   seen in the real game on the owner's PC.
+   that much larger under the pause menu) and only widens menus and movies.
+   Measured against photos of a console; confirmed in the game on Windows.
    Issue 60, no dragon on a Mali-G57: its logs show all three background
    makers stuck (35 s and more) on the interpreters' pipelines, the
    dragon's draws waiting behind. Now fs_wait on Mali from the start, and
