@@ -16,6 +16,13 @@
 
 ### Fixed
 
+- Movies need less of the processor, for computers where the opening ran at
+  15-20 fps (issue 80). The movie decoder's code is generated in a form
+  compilers make faster code from, and CRI's lock, taken hundreds of times
+  a picture, no longer goes through the kernel. The log's `cri:` line says
+  how much processor time movies and music take.
+- At 21:9 with HUD at Edges (and at 16:10), a gauge's frame could stay in
+  the middle of the screen while its bar went to the side (issue 83).
 - On long pages of the options menu the chosen line's highlight covered the
   bottom of the line above.
 

@@ -10,7 +10,7 @@ History and detail: `docs/archive/state-to-v0.1.md` (to the release) and
 ## How it fits together
 
 - `tools/recomp.py`: the USA `default.xbe` -> `gen/` through xboxrecomp
-  v0.13.1 and patches 0001-0053 (`patches/xboxrecomp/`), with seeds for
+  v0.13.1 and patches 0001-0054 (`patches/xboxrecomp/`), with seeds for
   functions the sweep misses (`tools/pdo_seeds.json`; every failed indirect
   call seen in play is seeded). 39 lifter jumps still go to stubs, all from
   data decoded as code.
@@ -41,7 +41,7 @@ History and detail: `docs/archive/state-to-v0.1.md` (to the release) and
 - Widescreen (`widescreen.c`): 16:9 is the game's own mode; 21:9 widens
   its view after the display setup, 16:9 <-> 21:9 mid-game from Swap, 4:3
   <-> wide at the next start. In `d3d_hle.c` the HUD routine's sprites are
-  squeezed back (`hud_squeeze`; HUD Edges sends corner pieces to the
+  squeezed back (`hud_squeeze`, by groups of touching sprites; HUD Edges sends corner pieces to the
   sides, but not with the cutscene bars or 20 frames of a full-screen
   backdrop, `hud_menu`: lightning flashes last 11-14) and at 21:9 the
   cutscene bars are dropped (`cutscene_bars`). The log says when Edges stops and

@@ -392,6 +392,11 @@ virtual addresses in the USA `default.xbe`.
   them (0x00237CE0: GetOverlappedResult, 0x3E4 while pending). Our kernel
   does them on a thread (patch 0053; `RECOMP_BACKGROUND_READS=0` to
   compare): done in the call, a disk needing 0.8 s a MB gave 18 fps.
+- The decoder's hot functions (0x00265BA0, the coefficients, then
+  0x00262120, 0x00258E80, 0x00254520, 0x002FAF00, 0x002F9D80) call nothing:
+  patch 0054 keeps their registers in locals. opening_bs is about
+  13 Mbit/s, op_plus far less: a slow PC keeps up with the second only.
+  CRI's lock is taken about 500 times a picture (`src/hle/cri_hle.c`).
 - A movie's loop hands over 30 frames a second, not 60: anything that
   drops every other frame must go by time (`skip_odd_frame`).
 - 5.1 soundtracks (opening_bs, ins1_bs, ins2_bs .aix): CRI routes one

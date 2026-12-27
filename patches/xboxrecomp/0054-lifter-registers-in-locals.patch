@@ -1,0 +1,219 @@
+Lifter: registers in locals where nothing is called, jump tables as a switch
+
+Two costs of the generated C that a compiler cannot always take away, MSVC
+least of all:
+
+- the registers are thread-local globals, which any store to guest memory
+  may alias: each is written back and read again around every store. A
+  function that calls no other now works on locals and gives them back when
+  it returns.
+- a jump table was a chain of comparisons. It is a switch.
+
+Panzer Dragoon Orta's movie decoder is made of such functions; its
+coefficient loop goes through two tables of 170 targets. A 13 Mbit/s movie
+takes a fifth less CPU with GCC, its pictures the same to the bit.
+
+--- a/tools/recomp/lifter.py
++++ b/tools/recomp/lifter.py
+@@ -1039,6 +1039,21 @@
+ 
+ # ── Pattern matching for flag-setter + jcc ────────────────────
+ 
++def _jump_table_goto(targets):
++    """The goto for `_jt`, one of the code addresses `targets`.
++
++    A switch, so the host compiler makes a table or a search of it. A chain
++    of `if (_jt == ...) goto` says the same, but only GCC and Clang turn that
++    back into a switch: MSVC compares one after the other, and a video
++    decoder's coefficient loop goes through two tables of 170 targets for
++    every coefficient (Panzer Dragoon Orta's movies). The break is for a
++    target whose label is missing, whose goto the translator blanks out.
++    """
++    return (["switch (_jt) {"]
++            + [f"case 0x{t:08X}u: goto loc_{t:08X}; break;" for t in targets]
++            + ["}"])
++
++
+ def _emit_cond_goto(cond_expr, jcc, desc, target, lifter):
+     """Emit a conditional goto or call for a jump target."""
+     if target is None:
+@@ -2679,8 +2694,7 @@
+                 target_expr = _fmt_operand_read(ops[0])
+                 unique_targets = sorted(set(switch_targets))
+                 lines = [f"{{ uint32_t _jt = {target_expr}; /* switch: {len(switch_targets)} entries, {len(unique_targets)} targets */"]
+-                for t in unique_targets:
+-                    lines.append(f"if (_jt == 0x{t:08X}u) goto loc_{t:08X};")
++                lines.extend(_jump_table_goto(unique_targets))
+                 lines.append(f"g_seh_ebp = ebp; RECOMP_ITAIL(_jt); return; }}")
+                 return lines
+             # `jmp <reg>` where the register was loaded with an address
+@@ -2704,8 +2718,7 @@
+                     lines = [f"{{ uint32_t _jt = {target_expr};"
+                              f" /* intra-function indirect jmp:"
+                              f" {len(inside)} targets */"]
+-                    for t in inside:
+-                        lines.append(f"if (_jt == 0x{t:08X}u) goto loc_{t:08X};")
++                    lines.extend(_jump_table_goto(inside))
+                     lines.append("g_seh_ebp = ebp; RECOMP_ITAIL(_jt); return; }")
+                     return lines
+             target = _fmt_operand_read(ops[0])
+--- a/tools/recomp/translator.py
++++ b/tools/recomp/translator.py
+@@ -15,6 +15,7 @@
+ import json
+ import glob
+ import os
++import re
+ import struct
+ import sys
+ 
+@@ -437,6 +438,67 @@
+             label_db[int(lbl["address"], 16)] = lbl["name"]
+     return label_db
+ 
++_REGISTER = re.compile(r"\b(eax|ebx|ecx|edx|esi|edi|esp|xmm[0-7]|mm[0-7])\b")
++_LEAVES_FUNCTION = re.compile(
++    r"RECOMP_\w*CALL|RECOMP_TRACE|recomp_debug_service|longjmp|setjmp"
++    r"|\bg_(?:e[abcd]x|es[ip]|edi|x?mm\d)\b"
++    r"|\b(?!fp_)[A-Za-z_]\w*\(\)")
++_COMMENT = re.compile(r"(/\*.*?\*/)")
++
++
++def _registers_in_locals(lines):
++    """Keep a function's registers in locals when it calls no other.
++
++    The registers are thread-local globals, because calls pass values in
++    them. Any store to guest memory may alias a global, so the host compiler
++    must write each one back before it and read it again after: in a loop
++    over bytes, most of the work. A function that calls nothing can be seen
++    by no one until it returns, so it takes its registers at the start and
++    gives them back at each return (and before the tail jump that stands
++    for a jump table's impossible target). Short functions have nothing to
++    gain and are left alone.
++    """
++    top = next((k for k, ln in enumerate(lines) if ln == "{"), None)
++    if top is None or len(lines) - top < 40:
++        return lines
++    end = len(lines) - 1
++    while lines[end] != "}":
++        end -= 1
++    body = [_COMMENT.split(ln) for ln in lines[top + 1:end]]
++    code = ["".join(parts[0::2]) for parts in body]
++    if any("/*" in c or "*/" in c for c in code):
++        return lines        # a comment over several lines
++    for c in code:
++        if _LEAVES_FUNCTION.search(c):
++            return lines
++        if "TAIL" in c and "RECOMP_ITAIL(_jt); return;" not in c:
++            return lines
++    used = sorted({r for c in code for r in _REGISTER.findall(c)})
++    if not used:
++        return lines
++    ints = [r for r in used if r[0] == "e"]
++    save = " ".join(f"g_{r} = r_{r};" for r in used)
++    out = []
++    if ints:
++        out.append("    uint32_t " + ", ".join(f"r_{r} = g_{r}" for r in ints)
++                   + "; /* calls nothing: registers in locals */")
++    for r in used:
++        if r[0] != "e":
++            kind = "RecompXmm" if r[0] == "x" else "RecompMmx"
++            out.append(f"    {kind} r_{r} = g_{r};")
++    for parts in body:
++        for k in range(0, len(parts), 2):
++            c = _REGISTER.sub(r"r_\1", parts[k])
++            if "RECOMP_ITAIL(_jt); return;" in c:
++                c = c.replace("RECOMP_ITAIL(_jt);", f"{save} RECOMP_ITAIL(_jt);")
++            else:
++                c = c.replace("return;", f"{{ {save} return; }}")
++            parts[k] = c
++        out.append("".join(parts))
++    out.append(f"    {save}")
++    return lines[:top + 1] + out + lines[end:]
++
++
+ class FunctionTranslator:
+     """Translates individual x86 functions to C source code."""
+ 
+@@ -2624,7 +2686,7 @@
+         lines.append(f"}}")
+         lines.append(f"")
+ 
+-        return "\n".join(lines)
++        return "\n".join(_registers_in_locals(lines))
+ 
+     def _find_used_registers(self, instructions):
+         """Find which 32-bit registers are referenced by any instruction."""
+diff --git a/tools/recomp/test_registers_in_locals.py b/tools/recomp/test_registers_in_locals.py
+new file mode 100644
+--- /dev/null
++++ b/tools/recomp/test_registers_in_locals.py
+@@ -0,0 +1,68 @@
++"""Registers in locals for functions that call nothing, and jump tables as a
++switch (translator._registers_in_locals, lifter._jump_table_goto).
++
++Run: python -m tools.recomp.test_registers_in_locals
++"""
++from .lifter import _jump_table_goto
++from .translator import _registers_in_locals
++
++PAD = ["    MEM8(esi) = LO8(eax); /* eax */"] * 40
++
++
++def _function(*body):
++    return ["/** eax */", "void sub_00010000(void)", "{", "    uint32_t ebp = 0;",
++            *PAD, *body, "}", ""]
++
++
++def test_calls_nothing():
++    out = _registers_in_locals(_function("    if (CMP_EQ(_fa, _fb)) return;",
++                                         "    esp += 4; return; /* ret */"))
++    text = "\n".join(out)
++    assert out[0] == "/** eax */"
++    assert "uint32_t r_eax = g_eax, r_esi = g_esi, r_esp = g_esp;" in out[3]
++    assert "MEM8(r_esi) = LO8(r_eax); /* eax */" in text
++    save = "g_eax = r_eax; g_esi = r_esi; g_esp = r_esp;"
++    assert f"if (CMP_EQ(_fa, _fb)) {{ {save} return; }}" in text
++    assert f"r_esp += 4; {{ {save} return; }} /* ret */" in text
++    assert out[-3] == f"    {save}" and out[-2:] == ["}", ""]
++
++
++def test_vector_registers():
++    text = "\n".join(_registers_in_locals(_function("    xmm1 = XMM_ADD(xmm1, xmm0);",
++                                                    "    mm3 = MMX_POR(mm3, mm0);")))
++    assert "RecompXmm r_xmm1 = g_xmm1;" in text and "RecompMmx r_mm3 = g_mm3;" in text
++    assert "r_xmm1 = XMM_ADD(r_xmm1, r_xmm0);" in text
++
++
++def test_calls_are_left_alone():
++    for line in ("    PUSH32(esp, 0x1u); RECOMP_ABI_CALL(0x20000u, sub_00020000);",
++                 "    g_seh_ebp = ebp; sub_00020000(); return; /* tail jmp */",
++                 "    g_seh_ebp = ebp; a_name(); return;",
++                 "    RECOMP_ICALL(eax);",
++                 "    g_seh_ebp = ebp; RECOMP_ITAIL(eax); return; /* indirect tail jmp */"):
++        lines = _function(line)
++        assert _registers_in_locals(list(lines)) == lines, line
++
++
++def test_short_functions_are_left_alone():
++    lines = ["void f(void)", "{", "    eax = 0;", "    esp += 4; return;", "}", ""]
++    assert _registers_in_locals(list(lines)) == lines
++
++
++def test_jump_table():
++    lines = ["    { uint32_t _jt = MEM32(ecx * 4 + 0x20000);",
++             *("    " + ln for ln in _jump_table_goto([0x10010, 0x10020])),
++             "    g_seh_ebp = ebp; RECOMP_ITAIL(_jt); return; }"]
++    text = "\n".join(_registers_in_locals(_function(*lines)))
++    assert "switch (_jt) {" in text
++    assert "case 0x00010010u: goto loc_00010010; break;" in text
++    # the registers go back before the jump, and not again after it
++    assert "g_esp = r_esp;" not in text.split("RECOMP_ITAIL(_jt);")[1].split("\n")[0]
++    assert "g_ecx = r_ecx; g_esi = r_esi; RECOMP_ITAIL(_jt); return; }" in text
++
++
++if __name__ == "__main__":
++    for name, fn in sorted(globals().items()):
++        if name.startswith("test_"):
++            fn()
++            print("ok", name)

@@ -16,8 +16,13 @@
  * reading after its first 6 MB.
  *
  * So the region between them is serialised with one host mutex (SDL mutexes
- * are recursive, as CRI's nesting needs). The game's own code still runs
- * inside, so the count, priorities and helper thread behave as on hardware.
+ * are recursive, as CRI's nesting needs), and only the count is kept: with
+ * the mutex the priorities and the helper thread exclude nothing more, and
+ * they are eight kernel calls a pair. A movie takes the lock hundreds of
+ * times a picture; every kernel call gives the guest CPU up and takes it
+ * back, so another thread could step in at each. On a 2-core laptop the
+ * opening ran at 17 fps with its threads mostly waiting for each other
+ * (issue 80).
  */
 
 #include "recomp_types.h"
@@ -25,8 +30,14 @@
 
 #include <SDL3/SDL.h>
 
-extern void sub_00233BD0_gen(void);
-extern void sub_00233C10_gen(void);
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <time.h>
+#endif
+
+#define LOCK_COUNT  PROG_VA(0x00485B20u, 0x009F1134u)
+
 extern void sub_00236BC0_gen(void);
 extern void sub_00236080_gen(void);
 
@@ -58,6 +69,43 @@ static SDL_Mutex *cri_lock(void)
     return lock;
 }
 
+/* CPU time this thread has used, in ms. */
+static uint64_t thread_cpu_ms(void)
+{
+#ifdef _WIN32
+    FILETIME made, ended, kernel, user;
+
+    if (!GetThreadTimes(GetCurrentThread(), &made, &ended, &kernel, &user))
+        return 0;
+    return ((((uint64_t)kernel.dwHighDateTime << 32) | kernel.dwLowDateTime) +
+            (((uint64_t)user.dwHighDateTime << 32) | user.dwLowDateTime)) / 10000;
+#else
+    struct timespec t;
+
+    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t))
+        return 0;
+    return (uint64_t)t.tv_sec * 1000 + (uint64_t)t.tv_nsec / 1000000;
+#endif
+}
+
+/* For the report below: the CPU time of the threads that use CRI, each
+ * adding its own ten times a second, and the time they wait for the lock. */
+static SDL_AtomicInt used_ms, waited_us, locks;
+
+static void count_cpu(void)
+{
+    static RECOMP_TLS uint64_t next, last;
+    uint64_t now = SDL_GetTicks(), cpu;
+
+    if (now < next)
+        return;
+    cpu = thread_cpu_ms();
+    if (next)
+        SDL_AddAtomicInt(&used_ms, (int)(cpu - last));
+    last = cpu;
+    next = now + 100;
+}
+
 /* Every 10 s, how often CRI's threads ran. Its two server threads each run
  * once per vblank and share one counter (~1200 per 10 s); each wakes the
  * decoder, which runs at most once per wake-up. Music needs more than 43
@@ -73,9 +121,14 @@ static void report_passes(void)
         return;
     server = MEM32(PROG_VA(0x00485B2Cu, 0x009F1140u));
     worker = MEM32(PROG_VA(0x00485B30u, 0x009F1144u));
-    if (next)
-        SDL_Log("cri: last 10 s: %u server passes, %u decoder passes",
-                server - last_server, worker - last_worker);
+    {
+        int used = SDL_SetAtomicInt(&used_ms, 0), waited = SDL_SetAtomicInt(&waited_us, 0);
+        int taken = SDL_SetAtomicInt(&locks, 0);
+        if (next)
+            SDL_Log("cri: last 10 s: %u server passes, %u decoder passes; its threads used %d ms of CPU, "
+                    "took its lock %d times and waited %d ms for it",
+                    server - last_server, worker - last_worker, used, taken, waited / 1000);
+    }
     last_server = server;
     last_worker = worker;
     next = now + 10000;
@@ -84,8 +137,10 @@ static void report_passes(void)
 static void enter_cri(void)
 {
     if (!SDL_TryLockMutex(cri_lock())) {
+        Uint64 t = SDL_GetTicksNS();
         int held = guest_cpu_yield_begin();
         SDL_LockMutex(cri_lock());
+        SDL_AddAtomicInt(&waited_us, (int)((SDL_GetTicksNS() - t) / 1000));
         guest_cpu_yield_end(held);
     }
 }
@@ -94,15 +149,23 @@ static void enter_cri(void)
 void sub_00233BD0(void)
 {
     enter_cri();
+    count_cpu();
     report_passes();
-    sub_00233BD0_gen();
+    SDL_AddAtomicInt(&locks, 1);
+    MEM32(LOCK_COUNT) += 1;
+    g_esp += 4;
 }
 
-/* CRI UNLOCK */
+/* CRI UNLOCK. The outermost gives the guest CPU up once, as its kernel
+ * calls did: code that polls under the lock counts on the others running. */
 void sub_00233C10(void)
 {
-    sub_00233C10_gen();
+    bool last = (MEM32(LOCK_COUNT) -= 1) == 0;
+
+    g_esp += 4;
     SDL_UnlockMutex(cri_lock());
+    if (last)
+        guest_cpu_yield_end(guest_cpu_yield_begin());
 }
 
 /* CRI's server passes run under the same lock. On the Xbox, LOCK raises the
@@ -132,7 +195,8 @@ void sub_00236080(void)
 }
 
 /*
- * CRI's spin thread (LOCK above resumes it, UNLOCK suspends it): it counts
+ * CRI's spin thread (its LOCK resumes it, its UNLOCK suspends it; ours leave
+ * it alone, and it runs only to end, at CRI's shutdown): it counts
  * at 0x00485B28 in a loop until 0x00485B40 is set, then ends its thread.
  * The loop makes no kernel call: on the console the scheduler preempts it;
  * under the guest CPU lock (guest.c turns it on) it would hold the lock
