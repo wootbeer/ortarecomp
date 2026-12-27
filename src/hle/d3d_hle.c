@@ -2458,21 +2458,21 @@ static bool hud_sprite(uint32_t base, uint32_t stride, uint32_t first, uint32_t 
  * instead and are widened back (k over 1), each about the edge it is
  * near as with Edges, at any height (about the middle they would be
  * pushed off the screen), menus and story text about the middle. The
- * factor in *k (1: none) and the point it is about, in normalised x (-1
- * left, 0 middle, 1 right), in *anchor. */
-static void hud_squeeze(uint32_t base, uint32_t stride, uint32_t first, uint32_t count, float *k, float *anchor)
+ * factor is k (1: none) and the point it is about, in normalised x (-1
+ * left, 0 middle, 1 right), anchor. */
+typedef struct { float k, anchor; } hud_place;
+#define HUD_QUADS 256
+#define HUD_GAP 32.0f
+
+static hud_place hud_place_of(const float b[4], uint32_t first_vertex, uint32_t count)
 {
-    float b[4], w3;
+    hud_place p = { 1.0f, 0.0f };
+    float w3;
     int rtw, rth;
 
-    *k = 1.0f;
-    *anchor = 0.0f;
-    if (!pdo_widescreen_active() || SDL_fabsf(pdo_widescreen_ratio() - 16.0f / 9.0f) <= 0.01f ||
-        !hud_sprite(base, stride, first, count, b))
-        return;
     target_size(&rtw, &rth);
     if (b[0] <= 0.5f && b[2] >= (float)rtw - 1.5f) {
-        uint32_t c = (st.vshader & 0x040) ? MEM32(base + first * stride + 16) : 0xFFFFFFFFu;
+        uint32_t c = (st.vshader & 0x040) ? MEM32(first_vertex + 16) : 0xFFFFFFFFu;
         bool dark = (c & 0xFF) < 0x40 && ((c >> 8) & 0xFF) < 0x40 && ((c >> 16) & 0xFF) < 0x40;
         /* A backdrop (hud_backdrop_run) is textured or dark: an
          * untextured light one is a flash in play. */
@@ -2481,18 +2481,74 @@ static void hud_squeeze(uint32_t base, uint32_t stride, uint32_t first, uint32_t
             snprintf(hud_menu_why, sizeof hud_menu_why, "a full-screen sprite, %u vertices, texture %08x, color %08x",
                      count, st.tex[0] ? MEM32(st.tex[0] + 4) : 0u, c);
         }
-        return;                 /* as wide as the screen */
+        return p;               /* as wide as the screen */
     }
-    *k = (16.0f / 9.0f) / pdo_widescreen_ratio();
-    if (*k > 1.0f ? !hud_menu() :
+    p.k = (16.0f / 9.0f) / pdo_widescreen_ratio();
+    if (p.k > 1.0f ? !hud_menu() :
         pdo_settings_get()->hud_edges && !hud_menu() &&
         (b[3] <= (float)rth / 3.0f || b[1] >= 2.0f * (float)rth / 3.0f)) {
         w3 = (float)rtw / 3.0f;
         if (b[0] < w3 && b[2] <= 2.0f * w3)
-            *anchor = -1.0f;
+            p.anchor = -1.0f;
         else if (b[2] > 2.0f * w3 && b[0] >= w3)
-            *anchor = 1.0f;
+            p.anchor = 1.0f;
     }
+    return p;
+}
+
+/* The place of each sprite (four vertices) of a draw, in out[]; false: not
+ * to be moved. One draw holds every sprite in a row with one texture, so a
+ * gauge at the left and the radar at the right come together: each group
+ * of sprites that touch, or are no more than HUD_GAP apart across (the
+ * words of a line), is placed by its own bounds. Placed by the draw's, a
+ * gauge's frame stayed in the middle while its bar, a draw of its own, went
+ * to the side (issue 83). */
+static bool hud_squeeze(uint32_t base, uint32_t stride, uint32_t first, uint32_t count, hud_place out[HUD_QUADS])
+{
+    static float box[HUD_QUADS][4];
+    static uint16_t group[HUD_QUADS];
+    float all[4];
+    uint32_t n = count / 4;
+    bool again = true;
+
+    if (!pdo_widescreen_active() || SDL_fabsf(pdo_widescreen_ratio() - 16.0f / 9.0f) <= 0.01f ||
+        !hud_sprite(base, stride, first, count, all))
+        return false;
+    if (count % 4 || n > HUD_QUADS) {       /* not sprites of four: as one */
+        out[0] = hud_place_of(all, base + first * stride, count);
+        for (uint32_t i = 1; i < HUD_QUADS; i++)
+            out[i] = out[0];
+        return out[0].k != 1.0f;
+    }
+    for (uint32_t i = 0; i < n; i++) {
+        hud_sprite(base, stride, first + i * 4, 4, box[i]);
+        group[i] = (uint16_t)i;
+    }
+    /* Groups grow by their bounds, kept at their first sprite's, until none
+     * is near another. */
+    while (again) {
+        again = false;
+        for (uint32_t i = 0; i < n; i++)
+            for (uint32_t j = i + 1; j < n && group[i] == i; j++) {
+                float *a = box[i], *b = box[j];
+                if (group[j] != j || a[0] > b[2] + HUD_GAP || b[0] > a[2] + HUD_GAP || a[1] > b[3] || b[1] > a[3])
+                    continue;
+                a[0] = SDL_min(a[0], b[0]);
+                a[1] = SDL_min(a[1], b[1]);
+                a[2] = SDL_max(a[2], b[2]);
+                a[3] = SDL_max(a[3], b[3]);
+                for (uint32_t k = 0; k < n; k++)
+                    if (group[k] == j)
+                        group[k] = (uint16_t)i;
+                again = true;
+            }
+    }
+    again = false;
+    for (uint32_t i = 0; i < n; i++) {      /* a group's first sprite comes first */
+        out[i] = group[i] == i ? hud_place_of(box[i], base + (first + i * 4) * stride, count) : out[group[i]];
+        again |= out[i].k != 1.0f;
+    }
+    return again;
 }
 
 /* What became of a draw that looked like the cutscene bars, for the log:
@@ -2609,13 +2665,14 @@ static void submit_draw(uint32_t type, uint32_t base, uint32_t stride, uint32_t 
     static pdo_gpu_fvf gpu_f;
     bool fvf_on_gpu = false;                /* or the fixed-function vertices do */
     bool cpu_too = true;                    /* and the CPU makes the vertices as well */
-    float hud_k, hud_at;                    /* a HUD sprite's squeeze, on a wider screen, and about where */
+    static hud_place hud[HUD_QUADS];        /* HUD sprites' squeeze, on a wider screen, and about where */
+    bool hud_moved;
     bool stereo_draw;                       /* 3D on: this draw may give its depth terms */
 
     state_init();
     if (cutscene_bars(base, stride, first, count) || speck(base, stride, first, count))
         return;
-    hud_squeeze(base, stride, first, count, &hud_k, &hud_at);
+    hud_moved = hud_squeeze(base, stride, first, count, hud);
     if (count > vcap) {
         vcap = count * 2;
         vbuf = SDL_realloc(vbuf, vcap * sizeof *vbuf);
@@ -2679,7 +2736,7 @@ static void submit_draw(uint32_t type, uint32_t base, uint32_t stride, uint32_t 
                 last = pdo_gfx_frame_count();
             }
         }
-    } else if (type != 1 && hud_k == 1.0f && pdo_settings_get()->gpu_fixed &&
+    } else if (type != 1 && !hud_moved && pdo_settings_get()->gpu_fixed &&
                !pdo_gfx_vertex_shader_failed(true) &&
                fvf_on_gpu_job(base, stride, first, count, &gpu_f)) {
         fvf_on_gpu = true;
@@ -2693,10 +2750,11 @@ static void submit_draw(uint32_t type, uint32_t base, uint32_t stride, uint32_t 
             SDL_Log("d3d: FVF 0x%x not handled", st.vshader);
         draws_dropped++;
         return;
-    } else if (hud_k != 1.0f) {
+    } else if (hud_moved) {
         for (uint32_t i = 0; i < count; i++) {  /* clip space: the middle 0, the edges -w and w */
-            float at = hud_at * vbuf[i].pos[3];
-            vbuf[i].pos[0] = at + (vbuf[i].pos[0] - at) * hud_k;
+            const hud_place *p = &hud[SDL_min(i / 4, HUD_QUADS - 1u)];
+            float at = p->anchor * vbuf[i].pos[3];
+            vbuf[i].pos[0] = at + (vbuf[i].pos[0] - at) * p->k;
         }
     }
     fill_draw_state(&d, pre);
