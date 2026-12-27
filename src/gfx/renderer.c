@@ -9,6 +9,7 @@
 
 #include "gfx/shaders_spv.h"
 #include "gfx/vsh_spec.h"
+#include "gfx/shader_store.h"
 #include "gfx/xtex.h"
 #ifdef PDO_HAVE_LSFG
 #include "gfx/lsfg_present.h"
@@ -993,7 +994,7 @@ static uint32_t in_place_draws;   /* fs_wait: draws on a target drawn once, thei
 static Uint64 bg_ns;                            /* ... and the time that took, for the log */
 /* Programs' own pipelines made in the background (bg_main, below). */
 typedef struct { pdo_pipeline_state ps; SDL_GPUShader *vs, *fs; SDL_GPUGraphicsPipeline *p;
-                 uint32_t gen; bool save, urgent, heavy; } bg_job;
+                 uint32_t gen; bool save, urgent, heavy, ahead; } bg_job;
 static SDL_Mutex *bg_lock;
 static SDL_Condition *bg_wake;
 static SDL_Thread *bg_thread;               /* the first of the background makers */
@@ -1018,7 +1019,10 @@ static uint32_t async_skipped;
 static bg_job *bg_todo, *bg_done;
 static uint32_t bg_ntodo, bg_cap_todo, bg_ndone, bg_cap_done;
 static uint32_t pipe_gen;                 /* the quality settings pipelines are made for */
-static pdo_pipeline_state *bg_asked;      /* asked for and not yet back (render thread) */
+static struct bg_name { pdo_pipeline_state ps; bool ahead; } *bg_asked;  /* asked for and not yet back (render thread) */
+/* What is asked for now is for later (ahead_poll): made after everything
+ * draws ask for. Render thread. */
+static bool asking_ahead;
 static uint32_t bg_nasked, bg_cap_asked;
 /* Each maker's pipeline: when it started (ms | 1; 0: none) and what it is
  * (bg_kind, for the log). A maker stuck for good (the Mali-G57's driver
@@ -1072,7 +1076,7 @@ static SDL_GPUShader *spec_shader_of(uint64_t key)
 /* Fragment setups' shaders (vsh_spec.h pdo_fs_spec_*), by key: ready (s),
  * being made (state 0), or not to be had (-1). Render thread. */
 #define FS_SLOTS 4096
-static struct { uint64_t key; SDL_GPUShader *s; int state; } fs_cache[FS_SLOTS];
+static struct { uint64_t key; SDL_GPUShader *s; int state; bool noted; } fs_cache[FS_SLOTS];
 static uint32_t fs_cached;
 
 /* The shader of a fragment setup's key: made from its SPIR-V when made or
@@ -1086,6 +1090,10 @@ static SDL_GPUShader *fs_shader_of(uint64_t key, const int32_t *blob)
 
     for (uint32_t n = 0; n < FS_SLOTS; n++, h = (h + 1) % FS_SLOTS) {
         if (fs_cache[h].key == key) {
+            if (blob && !asking_ahead && !fs_cache[h].noted) {
+                fs_cache[h].noted = true;
+                pdo_shaders_note(1, key, blob, PDO_FS_SPEC_WORDS);
+            }
             if (fs_cache[h].state != 0 || !blob)
                 return fs_cache[h].s;
             break;
@@ -1096,6 +1104,10 @@ static SDL_GPUShader *fs_shader_of(uint64_t key, const int32_t *blob)
             fs_cache[h].key = key;
             fs_cache[h].state = 0;
             fs_cached++;
+            if (blob && !asking_ahead) {
+                fs_cache[h].noted = true;
+                pdo_shaders_note(1, key, blob, PDO_FS_SPEC_WORDS);
+            }
             break;
         }
     }
@@ -1199,6 +1211,7 @@ static uint64_t spec_key_of(const uint32_t *progs, uint32_t nprogs, int32_t base
         e->count = count;
         e->key = pdo_vsh_spec_key(progs + (size_t)base * 4, count);
         e->state = 1;
+        pdo_shaders_note(0, e->key, progs + (size_t)base * 4, count * 8);
     }
     st = pdo_vsh_spec_get(e->key, progs + (size_t)base * 4, count, &spv, &bytes);
     if (st < 0) {
@@ -1289,7 +1302,52 @@ static void bg_ask(const pdo_pipeline_state *ps, SDL_GPUShader *vs, SDL_GPUShade
 static void bg_ask_front(const pdo_pipeline_state *ps, SDL_GPUShader *vs, SDL_GPUShader *fs);
 static void bg_ask_urgent(const pdo_pipeline_state *ps);
 
+/* Shaders and pipelines no draw waits for: the saved ones whose shaders an
+ * update has changed, and the shipped list's (shader_store.h). Asked for a
+ * few a frame, made behind what draws ask for. */
+static pdo_pipeline_state *ahead_ps;        /* their setup's shader not made yet */
+static uint32_t nahead_ps, cap_ahead_ps, ahead_at;
+static uint64_t *ahead_vs;                  /* vertex programs, for the vertex pre-pass */
+static uint32_t nahead_vs, cap_ahead_vs, ahead_total;
+static Uint64 ahead_since;
+
+static void ahead_add(const pdo_pipeline_state *ps, uint64_t program)
+{
+    if (!ahead_total++)
+        ahead_since = SDL_GetTicksNS();
+    if (ps) {
+        ahead_ps = grow(ahead_ps, &cap_ahead_ps, nahead_ps + 1, sizeof *ahead_ps);
+        ahead_ps[nahead_ps++] = *ps;
+    } else {
+        ahead_vs = grow(ahead_vs, &cap_ahead_vs, nahead_vs + 1, sizeof *ahead_vs);
+        ahead_vs[nahead_vs++] = program;
+    }
+}
+
+static void warm_saved(void);
+
 static void warm_pipelines(void)
+{
+    static bool loaded;
+
+    if (!loaded) {
+        char path[PDO_PATH_MAX];
+        uint32_t head[2] = { PIPELINE_FILE_MAGIC, (uint32_t)sizeof(pdo_pipeline_state) };
+        uint64_t key;
+        loaded = true;
+        pipeline_file(path, sizeof path);
+        pdo_shaders_load(path, head);
+        for (uint32_t i = 0; (key = pdo_shaders_saved_program(i)) != 0; i++)
+            ahead_add(NULL, key);
+    }
+    nahead_ps = 0;                          /* asked for again, for the new quality settings */
+    asking_ahead = true;
+    warm_saved();
+    asking_ahead = false;
+    pdo_shaders_list_restart();
+}
+
+static void warm_saved(void)
 {
     char path[PDO_PATH_MAX];
     size_t size = 0;
@@ -1321,6 +1379,8 @@ static void warm_pipelines(void)
                     continue;   /* the vertex interpreter's: see the CPU stand-in in replay */
                 if ((!vk || sv) && (!fk || sf))
                     bg_ask(&ps, sv, sf, false);
+                else if (!vk)
+                    ahead_add(&ps, 0);  /* when its shader is made again */
                 continue;
             }
             if (fs_wait)
@@ -1796,14 +1856,48 @@ static int SDLCALL bg_main(void *arg)
 
 static bool bg_front;   /* bg_ask_front: the next job goes first */
 
+/* Puts a job in the queue, under bg_lock: one a draw waits for first, one
+ * for later last. */
+static void bg_queue(const bg_job *j)
+{
+    uint32_t at = j->urgent ? 0 : bg_ntodo;
+
+    while (!j->ahead && at && bg_todo[at - 1].ahead)
+        at--;
+    bg_todo = grow(bg_todo, &bg_cap_todo, bg_ntodo + 1, sizeof *bg_todo);
+    memmove(bg_todo + at + 1, bg_todo + at, (bg_ntodo - at) * sizeof *bg_todo);
+    bg_todo[at] = *j;
+    bg_ntodo++;
+}
+
+/* A draw wants one asked for ahead: before the rest of those. */
+static void bg_promote(struct bg_name *b)
+{
+    b->ahead = false;
+    SDL_LockMutex(bg_lock);
+    for (uint32_t k = 0; k < bg_ntodo; k++)
+        if (!memcmp(&bg_todo[k].ps, &b->ps, sizeof b->ps)) {
+            bg_job j = bg_todo[k];
+            memmove(bg_todo + k, bg_todo + k + 1, (--bg_ntodo - k) * sizeof *bg_todo);
+            j.ahead = false;
+            j.urgent |= bg_front;
+            bg_queue(&j);
+            break;
+        }
+    SDL_UnlockMutex(bg_lock);
+}
+
 /* Asks for ps's pipeline (ps names a program's own shader, vs). */
 static void bg_ask(const pdo_pipeline_state *ps, SDL_GPUShader *vs, SDL_GPUShader *fs, bool save)
 {
     bg_job j;
 
     for (uint32_t i = 0; i < bg_nasked; i++)
-        if (!memcmp(&bg_asked[i], ps, sizeof *ps))
+        if (!memcmp(&bg_asked[i].ps, ps, sizeof *ps)) {
+            if (bg_asked[i].ahead && !asking_ahead)
+                bg_promote(&bg_asked[i]);
             return;
+        }
     if (!bg_thread) {
         int n = SDL_GetNumLogicalCPUCores() >= 6 ? BG_MAX_THREADS : 1;
         bg_lock = SDL_CreateMutex();
@@ -1820,24 +1914,19 @@ static void bg_ask(const pdo_pipeline_state *ps, SDL_GPUShader *vs, SDL_GPUShade
         }
     }
     bg_asked = grow(bg_asked, &bg_cap_asked, bg_nasked + 1, sizeof *bg_asked);
-    bg_asked[bg_nasked++] = *ps;
+    bg_asked[bg_nasked].ps = *ps;
+    bg_asked[bg_nasked++].ahead = asking_ahead;
     SDL_zero(j);
     j.ps = *ps;
     j.vs = vs;
     j.fs = fs;
     j.gen = pipe_gen;
     j.save = save;
-    j.urgent = (!vs && !fs) || bg_front;
+    j.ahead = asking_ahead;
+    j.urgent = !j.ahead && ((!vs && !fs) || bg_front);
     j.heavy = vs != NULL;     /* a program's own vertex shader: the large ones */
     SDL_LockMutex(bg_lock);
-    bg_todo = grow(bg_todo, &bg_cap_todo, bg_ntodo + 1, sizeof *bg_todo);
-    if (j.urgent) {         /* a draw waits for it: ahead of the programs' own */
-        memmove(bg_todo + 1, bg_todo, bg_ntodo * sizeof *bg_todo);
-        bg_todo[0] = j;
-        bg_ntodo++;
-    } else {
-        bg_todo[bg_ntodo++] = j;
-    }
+    bg_queue(&j);
     SDL_SignalCondition(bg_wake);
     SDL_UnlockMutex(bg_lock);
 }
@@ -1886,7 +1975,7 @@ static void bg_watch(void)
             const pdo_pipeline_state *ps = &bg_todo[k].ps;
             if (ps->gpu_vsh == 1 && !ps->vsh_spec[0] && !ps->vsh_spec[1]) {
                 for (uint32_t a = 0; a < bg_nasked; a++)
-                    if (!memcmp(&bg_asked[a], ps, sizeof *ps)) {
+                    if (!memcmp(&bg_asked[a].ps, ps, sizeof *ps)) {
                         bg_asked[a] = bg_asked[--bg_nasked];
                         break;
                     }
@@ -1918,7 +2007,7 @@ static void bg_collect(void)
     for (uint32_t i = 0; i < bg_ndone; i++) {
         bg_job *j = &bg_done[i];
         for (uint32_t k = 0; k < bg_nasked; k++)
-            if (!memcmp(&bg_asked[k], &j->ps, sizeof j->ps)) {
+            if (!memcmp(&bg_asked[k].ps, &j->ps, sizeof j->ps)) {
                 bg_asked[k] = bg_asked[--bg_nasked];
                 break;
             }
@@ -3844,7 +3933,7 @@ static SDL_GPUTexture *slot_texture(const tex_slot *t)
  * (Android: setprop debug.ortarecomp.vout 0, read again every 5 s) turns
  * it off. */
 #define COMP_SLOTS 1024
-typedef struct { uint64_t vkey; int state; SDL_GPUComputePipeline *p; const uint32_t *spv; size_t bytes; }
+typedef struct { uint64_t vkey; int state; bool ahead; SDL_GPUComputePipeline *p; const uint32_t *spv; size_t bytes; }
         comp_prog;              /* state: 0 asked, 1 to make, 2 made, -1 none */
 static comp_prog comps[COMP_SLOTS];
 static SDL_Mutex *comp_lock;
@@ -3884,8 +3973,8 @@ static int SDLCALL comp_main(void *unused)
         SDL_GPUComputePipelineCreateInfo ci;
         SDL_GPUComputePipeline *p;
         Uint64 t0;
-        for (uint32_t i = 0; i < COMP_SLOTS && !c; i++)
-            if (comps[i].state == 1)
+        for (uint32_t i = 0; i < COMP_SLOTS && (!c || c->ahead); i++)
+            if (comps[i].state == 1 && (!c || !comps[i].ahead))
                 c = &comps[i];
         if (!c) {
             SDL_WaitCondition(comp_wake, comp_lock);
@@ -3953,7 +4042,10 @@ static SDL_GPUComputePipeline *comp_of(uint64_t vkey, const uint32_t *code, uint
     if (c && !c->vkey) {
         c->vkey = vkey;
         c->state = 0;
+        c->ahead = asking_ahead;
     }
+    if (c && !asking_ahead)
+        c->ahead = false;
     if (c && c->state == 0 && code) {
         const uint32_t *spv;
         size_t bytes;
@@ -3973,6 +4065,66 @@ static SDL_GPUComputePipeline *comp_of(uint64_t vkey, const uint32_t *code, uint
     }
     SDL_UnlockMutex(comp_lock);
     return p;
+}
+
+/* The recorder's view of the pipelines (pdo_shaders_record). */
+static const pdo_pipeline_state *pipeline_at(int i)
+{
+    return i < npipelines ? &pipelines[i].key : NULL;
+}
+
+/* Each frame: a few more of the shaders and pipelines made ahead of play. */
+static void ahead_poll(void)
+{
+    const uint32_t *w, *spv;
+    size_t bytes;
+    uint32_t n;
+
+    pdo_shaders_list_poll(ahead_add);
+    if (pdo_shaders_recording())
+        pdo_shaders_record(pipeline_at);
+    if (!ahead_total)
+        return;
+    asking_ahead = true;
+    pdo_vsh_spec_ahead(true);
+    for (int k = 0; k < 4 && nahead_ps; k++) {
+        const pdo_pipeline_state *ps;
+        uint64_t key;
+        SDL_GPUShader *sf;
+        ahead_at = (ahead_at + 1) % nahead_ps;
+        ps = &ahead_ps[ahead_at];
+        key = (uint64_t)ps->fs_spec[1] << 32 | ps->fs_spec[0];
+        w = pdo_shaders_words(key, &n);
+        sf = w && !find_pipeline(ps) ? fs_shader_of(key, (const int32_t *)w) : NULL;
+        if (sf)
+            bg_ask(ps, NULL, sf, false);
+        else if (w && !find_pipeline(ps) && fs_shader_state(key) == 0)
+            continue;                       /* its shader is being made */
+        ahead_ps[ahead_at] = ahead_ps[--nahead_ps];
+    }
+    for (int k = 0; k < 2 && nahead_vs; k++) {
+        static uint32_t at;
+        int st = -1, cs = -1;
+        at = (at + 1) % nahead_vs;
+        w = vout_on() ? pdo_shaders_words(ahead_vs[at], &n) : NULL;
+        if (w)
+            st = pdo_vsh_spec_get(ahead_vs[at], w, n / 8, &spv, &bytes);
+        if (st == 1)
+            comp_of(ahead_vs[at], w, n / 8, &cs);
+        if (st == 0 || (st == 1 && cs == 0))
+            continue;
+        ahead_vs[at] = ahead_vs[--nahead_vs];
+    }
+    pdo_vsh_spec_ahead(false);
+    asking_ahead = false;
+    if (!nahead_ps && !nahead_vs) {
+        for (uint32_t i = 0; i < bg_nasked; i++)
+            if (bg_asked[i].ahead)
+                return;
+        SDL_Log("gfx: %u pipelines and vertex programs known before play made ready in the background in %.1f s",
+                ahead_total, (double)(SDL_GetTicksNS() - ahead_since) / 1e9);
+        ahead_total = 0;
+    }
 }
 
 static void vout_prepass(SDL_GPUCommandBuffer *cmd)
@@ -4930,6 +5082,7 @@ static void replay(SDL_GPUCommandBuffer *cmd)
     cur_target = NULL;
     replay_frames++;
     bg_collect();
+    ahead_poll();
     vkcache_maybe_save();
     if (bloom)
         for (uint32_t i = F->ncmds; i-- > 0;)

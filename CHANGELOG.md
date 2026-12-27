@@ -10,6 +10,9 @@
   it was 10%, which cut some of the top and bottom off. Menus and movies
   keep their shape and side bars; they were widened by 10%. Fit to window:
   Zoom or Stretch still fills the whole window.
+- An update that changes the renderer's shaders no longer brings the first
+  time's stutter back: what your game has used is remembered (setups.bin in
+  the data folder) and made again in the background at the start.
 
 ### Fixed
 

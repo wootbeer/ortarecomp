@@ -253,6 +253,7 @@ if(EXISTS "${PDO_GEN_DIR}/recomp_dispatch.c")
         src/gfx/renderer.c
         src/gfx/overlay.c
         src/gfx/vsh_spec.c
+        src/gfx/shader_store.c
         src/gfx/xtex.c)
     target_include_directories(pdo_host PUBLIC "${PDO_GEN_DIR}" src)
     target_link_libraries(pdo_host PUBLIC xbox_kernel SDL3::SDL3-static)

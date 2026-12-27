@@ -17,6 +17,7 @@
 
 #include "config.h"
 #include "gfx/renderer.h"
+#include "gfx/shader_store.h"
 #include "gfx/vsh_spec.h"
 #include "gfx/xtex.h"
 #include "guest/guest.h"
@@ -1142,6 +1143,11 @@ void sub_002B1630(void)
         SDL_free(p);
         return;
     }
+    {
+        static uint32_t code[8 * PDO_VSH_MAX_INSNS];
+        if (pdo_vsh_gpu_code(p, code))
+            pdo_shaders_program(code, p->count);    /* made before it is drawn with, if known */
+    }
     SDL_free(programs[slot].prog);
     programs[slot].handle = handle;
     programs[slot].prog = p;
@@ -1153,6 +1159,20 @@ void sub_002B1630(void)
  * PSConstant value). */
 static float psconst[16][4];
 static bool psconst_set[16];
+
+/* D3DDevice_CreatePixelShader(pPSDef, pHandle) */
+extern void sub_002BB560_gen(void);
+void sub_002BB560(void)
+{
+    WRAP_BEGIN(2);
+    uint32_t def[60];
+
+    for (uint32_t i = 0; a[0] && i < 60; i++)
+        def[i] = MEM32(a[0] + 4 * i);
+    if (a[0])
+        pdo_shaders_pixel(def);     /* made before it is drawn with, if known */
+    sub_002BB560_gen();
+}
 
 /* D3DDevice_SetPixelShader(Handle): 0 = fixed-function stages, otherwise
  * the definition at handle + 8 drives the register combiners in ff.frag.

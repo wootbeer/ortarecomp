@@ -58,6 +58,12 @@ bool pdo_fs_spec_enabled(void);
 /* The setup a draw's uniforms (and whether it uses a pixel shader) ask for. */
 void pdo_fs_spec_blob(const struct pdo_ff_uniforms *u, bool combiners, int32_t out[PDO_FS_SPEC_WORDS]);
 uint64_t pdo_fs_spec_key(const int32_t *w);
+/* The last 36 words of the setups drawing with a pixel shader, from its
+ * definition (a D3DPIXELSHADERDEF's 60 words). */
+void pdo_fs_spec_pixel(const uint32_t *def, int32_t *out);
+/* What is asked for from here on (true) is for later: made after all that
+ * draws ask for. Asked for again by a draw, it is a draw's. */
+void pdo_vsh_spec_ahead(bool ahead);
 char *pdo_fs_spec_glsl(const int32_t *w);
 /* As pdo_vsh_spec_get; ready shaders also come from pdo_vsh_spec_find. */
 int pdo_fs_spec_get(uint64_t key, const int32_t *w, const uint32_t **spv, size_t *bytes);

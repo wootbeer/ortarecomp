@@ -88,11 +88,12 @@ offsets and the nearest game function (`sub_XXXXXXXX`), no symbols needed.
    through as it is, and it would serialise the main thread with the sound,
    movie and file threads (speed, and hangs where a loop waits without a
    kernel call). Its 0044 (IO status order) is in.
-3. First-time pipeline stalls (kept in `pipelines.bin` after); programs'
-   own are made in the background; the driver's own compile is kept in
-   `pipelines.vkcache` (Vulkan pipeline cache, `patches/SDL/0002`).
-   Issue 10 (dirty disc at the episode 7 boss after a long session): heap
-   overflow area (patch 0041), to confirm in a full play on Windows.
+3. First-time pipeline stalls (kept in `pipelines.bin` after; the
+   driver's work in `pipelines.vkcache`, `patches/SDL/0002`). An update
+   that changes our shaders makes them again at the start (`setups.bin`,
+   `shader_store.c`). A first start makes those of `shader_list.inc`, which
+   is still empty: the owner is to play through with `--shader-list NAME`,
+   then `tools/shader_list.py NAME-orta.txt NAME-pd1.txt`.
 4. Movies at 15-20 fps on slow PCs (issues 11 and 80, an i3 at 2.3 GHz):
    the lifted MMX/SSE operations were C loops that MSVC and the release's
    GCC 11 (-O2) do not vectorise; the picture's colour conversion
