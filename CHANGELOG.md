@@ -1,28 +1,28 @@
 # Changelog
 
-## Unreleased
+## v0.1.27 (beta)
 
 ### Fixed
 
-- Android: the system's bars stayed over the picture (and the HUD) after
-  Restart now in the options menu. The game checks that they are gone and
-  hides them again.
-- Android: a crash in the log on closing the game, in a system library of
-  the Retroid Pocket 6.
-- Android: the picture could have black bars at the sides and be stretched
-  when the system bars hid just as the game's window opened. Not seen in
-  Orta; the same SDL fault was found and fixed in Bulk Slash.
-- 21:9 with HUD Edges and Fit to window: Zoom: in a window narrower than
-  21:9 the gauges and the radar were cut off with the picture's sides. They
-  stay at the window's edges now.
-- 21:9 shows more to the sides, as it was meant to: it showed 16:9's width
-  and cut a quarter off its height (issue 83). As much is seen up and down
-  as at 16:9 and 4:3 now, and a third more across than at 16:9.
 - Much less video memory at high resolutions with MSAA. The game puts its
   picture somewhere else in memory from one episode to the next, and each
   place kept its full buffers until the game was closed: about 10 GB by the
   end of a long session at 6x with 8x MSAA. They are given back when no
   longer in use, which leaves about 2 GB. The log says how much they take.
+- 21:9 shows more to the sides, as it was meant to: it showed 16:9's width
+  and cut a quarter off its height (issue 83). As much is seen up and down
+  as at 16:9 and 4:3 now, and a third more across than at 16:9.
+- 21:9 with HUD Edges and Fit to window: Zoom: in a window narrower than
+  21:9 the gauges and the radar were cut off with the picture's sides. They
+  stay at the window's edges now.
+- Android: the system's bars stayed over the picture (and the HUD) after
+  Restart now in the options menu. The game checks that they are gone and
+  hides them again.
+- Android: a crash on closing the game, in a system library of the Retroid
+  Pocket 6.
+- Android: the picture could have black bars at the sides and be stretched
+  when the system bars hid just as the game's window opened. Not seen in
+  Orta; the same SDL fault was found and fixed in Bulk Slash.
 
 ## v0.1.26 (beta)
 
