@@ -39,7 +39,7 @@ History and detail: `docs/archive/state-to-v0.1.md` (to the release) and
   movie's picture (its size from the .sfd), the window pass shows it alone
   with subtitles laid over its bottom (`movie_only`).
 - Widescreen (`widescreen.c`): 16:9 is the game's own mode; 21:9 widens
-  its view after the display setup, 16:9 <-> 21:9 mid-game from Swap, 4:3
+  its view after the display setup and the camera's angle each frame, 16:9 <-> 21:9 mid-game from Swap, 4:3
   <-> wide at the next start. In `d3d_hle.c` the HUD routine's sprites are
   squeezed back (`hud_squeeze`, by groups of touching sprites; HUD Edges sends corner pieces to the
   sides, but not with the cutscene bars or 20 frames of a full-screen
@@ -110,8 +110,10 @@ offsets and the nearest game function (`sub_XXXXXXXX`), no symbols needed.
    at 120 Hz mostly holds 120 (the vertex pre-pass, PDO_VOUT). Lossless Scaling
    was tried and taken out (too slow on Adreno). The game file picker now
    draws in the launcher's window. In the background the game is held as the
-   menu holds it (renderer.c background_watch; a lost window: patches/SDL/0004, a resize missed at its opening or while remaking the swapchain: 0005, 0006;
-   to confirm on the RP6). Released with v0.1.13 (a preview). Next: which of the
+   menu holds it (renderer.c background_watch; a lost window:
+   patches/SDL/0004; a resize missed as the swapchain is made: 0005, 0006).
+   OrtaActivity checks that the system bars stay hidden (Restart now left them up).
+   Released with v0.1.13 (a preview). Next: which of the
    Android renderer work helps on PC (setups' own fragment shaders,
    background pipelines, the CPU stand-in), and later Concept of Love.
 6. Sound: the mixbins' -6 dB headroom, the reverb send by distance and

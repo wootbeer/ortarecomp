@@ -19,8 +19,7 @@
  * in d3d_hle.c (hud_squeeze, cutscene_bars). 16:10 (the Steam Deck) takes
  * the first step back only: as much to the sides, a little more up and
  * down; the HUD's pieces are widened back, each about the edge it is near.
- * 16:10, 16:9 and
- * 21:9 switch at the next frame; 4:3 and widescreen only at the next
+ * 16:10, 16:9 and 21:9 switch at the next frame; 4:3 and widescreen only at the next
  * start, as the game sets that up once (and loads the widescreen versions
  * of its sprite layouts as it loads each screen, docs/orta-facts.md): the
  * options menu then offers Restart now (overlay.c, relaunch.c).
@@ -155,6 +154,13 @@ void sub_0003D020(void)
  * that its tangent is 4/3 of itself. At 21:9 it is given an angle a third
  * wider the same way, so what is seen up and down stays 16:9's. The HUD's
  * sprites have a projection of their own (0x31C7) and do not change. */
+static uint32_t wider_angle(uint32_t angle, float by)   /* its half's tangent times by */
+{
+    const float unit = SDL_PI_F / 65536.0f;     /* half of an angle, to radians */
+
+    return (uint32_t)SDL_roundf(SDL_atanf(SDL_tanf((float)angle * unit) * by) / unit);
+}
+
 static uint32_t angle_169;      /* the angle 16:9 would have had; 0: it has it */
 extern void sub_00041470_gen(void);
 void sub_00041470(void)
@@ -163,11 +169,8 @@ void sub_00041470(void)
 
     angle_169 = 0;
     if (active && view_aspect == PDO_ASPECT_21_9 && (int32_t)base > 0 && base < 0x7000u) {
-        const float unit = SDL_PI_F / 65536.0f;     /* of half the angle */
-        float t = SDL_tanf((float)base * unit);
-
-        angle_169 = (uint32_t)(2.0f * SDL_roundf(SDL_atanf(t * (4.0f / 3.0f)) / (2.0f * unit)));
-        MEM32(0x00447594) = (uint32_t)SDL_roundf(SDL_atanf(t * (64.0f / 27.0f) / (16.0f / 9.0f)) / unit);
+        angle_169 = wider_angle(base, 4.0f / 3.0f);
+        MEM32(0x00447594) = wider_angle(base, (64.0f / 27.0f) / (16.0f / 9.0f));
     }
     sub_00041470_gen();
     MEM32(0x00447594) = base;

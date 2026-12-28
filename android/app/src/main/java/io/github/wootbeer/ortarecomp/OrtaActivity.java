@@ -132,7 +132,6 @@ public class OrtaActivity extends SDLActivity implements InputManager.InputDevic
         super.onResume();
         LogFiles.markRunning(this);
         barsTries = 0;
-        barsQuiet = 0;
         barsHandler.removeCallbacks(barsCheck);
         barsHandler.postDelayed(barsCheck, BARS_CHECK_MS);
     }
@@ -236,8 +235,7 @@ public class OrtaActivity extends SDLActivity implements InputManager.InputDevic
     private static final int BARS_TRIES = 12;
     private final Handler barsHandler = new Handler(Looper.getMainLooper());
     private int barsTries;
-    private int barsQuiet;
-    private boolean barsRestartDone;
+    private int barsLooks;
     private final Runnable barsCheck = new Runnable() {
         @Override
         public void run() {
@@ -255,8 +253,9 @@ public class OrtaActivity extends SDLActivity implements InputManager.InputDevic
         }
         boolean status = insets.isVisible(WindowInsets.Type.statusBars());
         boolean navigation = insets.isVisible(WindowInsets.Type.navigationBars());
-        // Once in a run another one started, even if they are said to be hidden.
-        boolean restarted = !barsRestartDone && getArguments().length > 0 && ++barsQuiet == 2;
+        // Once (at the second look) in a run another one started, even if they are said to be
+        // hidden: on the Retroid they were said to be, and were not.
+        boolean restarted = ++barsLooks == 2 && getArguments().length > 0;
         if (!status && !navigation && !restarted) {
             if (barsTries > 0) {
                 TouchControlsView.log("system bars hidden after " + barsTries + " more tries");
@@ -264,9 +263,7 @@ public class OrtaActivity extends SDLActivity implements InputManager.InputDevic
             }
             return;
         }
-        if (restarted) {
-            barsRestartDone = true;
-        } else if (barsTries >= BARS_TRIES) {
+        if (barsTries >= BARS_TRIES) {
             return;
         }
         barsTries++;

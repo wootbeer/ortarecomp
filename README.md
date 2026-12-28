@@ -21,9 +21,9 @@ Available for Windows, Linux / Steam Deck and Android (preview).
   5120x3840).
 - **Widescreen:** the game's own 16:9 mode, the original 4:3, 16:10 (Steam
   Deck: the screen filled, a little more above and below), or 21:9
-  ultrawide: more to the sides, nothing cut off, the HUD in its 16:9 layout or out at the
-  screen's edges, and real-time cutscenes filling the screen without the
-  game's black bars. Bars, stretch or zoom to fit any window or screen,
+  ultrawide: more to the sides, nothing cut off, the HUD in its 16:9 layout
+  or out at the screen's edges, and real-time cutscenes filling the screen
+  without the game's black bars. Bars, stretch or zoom to fit any window or screen,
   and options to remove the black bars above and below the picture in play
   and the film bars of the in-game cutscenes.
   Movies can be shown at their own shape without the game's black bars,

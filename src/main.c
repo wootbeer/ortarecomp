@@ -221,7 +221,7 @@ static void SDLCALL log_to_file_and_logcat(void *user, int category, SDL_LogPrio
  * first exit handler registered, so the last to run: the process ends here,
  * before the system's own libraries clean up under their running threads (a
  * Retroid's libpenguin_impl.so aborted there on closing). */
-static void remove_running_marker(void)
+static void android_last_exit(void)
 {
     char path[PDO_PATH_MAX];
     snprintf(path, sizeof path, "%srunning", pdo_data_dir());
@@ -574,7 +574,7 @@ int main(int argc, char **argv)
         }
     }
 #ifdef __ANDROID__
-    atexit(remove_running_marker);
+    atexit(android_last_exit);
 #endif
     const bool carries_on = opt.launch_data || opt.restarted;
     if (opt.log && !open_log(opt.log, carries_on))
