@@ -4,6 +4,11 @@
 
 ### Fixed
 
+- Android: the system's bars stayed over the picture (and the HUD) after
+  Restart now in the options menu. The game checks that they are gone and
+  hides them again.
+- Android: a crash in the log on closing the game, in a system library of
+  the Retroid Pocket 6.
 - Android: the picture could have black bars at the sides and be stretched
   when the system bars hid just as the game's window opened. Not seen in
   Orta; the same SDL fault was found and fixed in Bulk Slash.

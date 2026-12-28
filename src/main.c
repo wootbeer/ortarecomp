@@ -217,12 +217,17 @@ static void SDLCALL log_to_file_and_logcat(void *user, int category, SDL_LogPrio
 }
 
 /* android/: OrtaActivity leaves a marker in the app's storage while the game
- * is in front, to tell a crash at the next start; a quit removes it. */
+ * is in front, to tell a crash at the next start; a quit removes it. The
+ * first exit handler registered, so the last to run: the process ends here,
+ * before the system's own libraries clean up under their running threads (a
+ * Retroid's libpenguin_impl.so aborted there on closing). */
 static void remove_running_marker(void)
 {
     char path[PDO_PATH_MAX];
     snprintf(path, sizeof path, "%srunning", pdo_data_dir());
     SDL_RemovePath(path);
+    fflush(NULL);
+    _exit(0);
 }
 #endif
 

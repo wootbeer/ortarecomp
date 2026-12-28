@@ -241,4 +241,9 @@ public class TouchControlsView extends SurfaceView implements SurfaceHolder.Call
     private static native String nativeButtonLabel(int button);
     private static native int nativePoll();
     private static native void nativeLog(String what);
+
+    /** A line in the game's log, for OrtaActivity. */
+    static void log(String what) {
+        nativeLog(what);
+    }
 }

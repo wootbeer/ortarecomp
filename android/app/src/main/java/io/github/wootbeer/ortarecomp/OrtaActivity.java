@@ -6,11 +6,15 @@ import android.content.Context;
 import android.content.Intent;
 import android.hardware.input.InputManager;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 
 import org.libsdl.app.SDLActivity;
 
@@ -127,11 +131,16 @@ public class OrtaActivity extends SDLActivity implements InputManager.InputDevic
     protected void onResume() {
         super.onResume();
         LogFiles.markRunning(this);
+        barsTries = 0;
+        barsQuiet = 0;
+        barsHandler.removeCallbacks(barsCheck);
+        barsHandler.postDelayed(barsCheck, BARS_CHECK_MS);
     }
 
     @Override
     protected void onPause() {
         LogFiles.markNotRunning(this);
+        barsHandler.removeCallbacks(barsCheck);
         super.onPause();
     }
 
@@ -214,6 +223,65 @@ public class OrtaActivity extends SDLActivity implements InputManager.InputDevic
         // The window takes the system UI flags of all its views together: the overlay's too.
         if (touchControls != null) {
             touchControls.setSystemUiVisibility(flags);
+        }
+    }
+
+    // The system can miss the request above: after Restart now (RelaunchActivity) the bars stayed
+    // over the game on a Retroid Pocket 6 (Android 13), and asking again with the same flags does
+    // nothing. So while the game is in front, look twice a second whether they are really gone, and
+    // if not ask through the window's insets controller; then, as that too does nothing when it
+    // thinks they are hidden already, show and hide them. Bars the player swipes in for a moment
+    // do not count as visible.
+    private static final int BARS_CHECK_MS = 500;
+    private static final int BARS_TRIES = 12;
+    private final Handler barsHandler = new Handler(Looper.getMainLooper());
+    private int barsTries;
+    private int barsQuiet;
+    private boolean barsRestartDone;
+    private final Runnable barsCheck = new Runnable() {
+        @Override
+        public void run() {
+            checkSystemBars();
+            barsHandler.postDelayed(this, BARS_CHECK_MS);
+        }
+    };
+
+    private void checkSystemBars() {
+        View decor = getWindow().getDecorView();
+        WindowInsets insets = decor.getRootWindowInsets();
+        WindowInsetsController controller = decor.getWindowInsetsController();
+        if (!mFullscreenModeActive || !hasWindowFocus() || insets == null || controller == null) {
+            return;
+        }
+        boolean status = insets.isVisible(WindowInsets.Type.statusBars());
+        boolean navigation = insets.isVisible(WindowInsets.Type.navigationBars());
+        // Once in a run another one started, even if they are said to be hidden.
+        boolean restarted = !barsRestartDone && getArguments().length > 0 && ++barsQuiet == 2;
+        if (!status && !navigation && !restarted) {
+            if (barsTries > 0) {
+                TouchControlsView.log("system bars hidden after " + barsTries + " more tries");
+                barsTries = 0;
+            }
+            return;
+        }
+        if (restarted) {
+            barsRestartDone = true;
+        } else if (barsTries >= BARS_TRIES) {
+            return;
+        }
+        barsTries++;
+        TouchControlsView.log("system bars: status " + (status ? "shown" : "hidden") + ", navigation "
+                + (navigation ? "shown" : "hidden") + "; hiding them again");
+        controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+        if (restarted || barsTries % 2 == 0) {
+            controller.show(WindowInsets.Type.systemBars());
+            barsHandler.postDelayed(() -> {
+                hideSystemBars();
+                controller.hide(WindowInsets.Type.systemBars());
+            }, 100);
+        } else {
+            hideSystemBars();
+            controller.hide(WindowInsets.Type.systemBars());
         }
     }
 
