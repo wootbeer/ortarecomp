@@ -6253,6 +6253,34 @@ static Uint32 pre_sw, pre_sh;
 
 static SDL_GPUTexture *lsfg_target(Uint32 *w, Uint32 *h);
 
+/* Android: the size of the window's images (from the acquire) and of the
+ * window, whenever either changes. They should agree but for a moment as the
+ * window changes; a swapchain that kept an old size gives black bars and a
+ * stretched picture (patches/SDL/0005). */
+static void swapchain_size_log(Uint32 sw, Uint32 sh)
+{
+#ifdef SDL_PLATFORM_ANDROID
+    static Uint32 last_sw, last_sh;
+    static int last_w, last_h;
+    int w = 0, h = 0;
+
+    if (!sw || !sh)
+        return;
+    SDL_GetWindowSizeInPixels(window, &w, &h);
+    if (sw == last_sw && sh == last_sh && w == last_w && h == last_h)
+        return;
+    last_sw = sw;
+    last_sh = sh;
+    last_w = w;
+    last_h = h;
+    SDL_Log("gfx: swapchain %ux%u, window %dx%d%s", sw, sh, w, h,
+            (int)sw == w && (int)sh == h ? "" : " (they differ)");
+#else
+    (void)sw;
+    (void)sh;
+#endif
+}
+
 static void present_to_window(SDL_GPUCommandBuffer *cmd)
 {
     const pdo_settings *st = pdo_settings_get();
@@ -6312,6 +6340,8 @@ static void present_to_window(SDL_GPUCommandBuffer *cmd)
         main_wait_ns += SDL_GetTicksNS() - t0;
         if (!ok || !swap)
             return;
+        if (!ls_draw)
+            swapchain_size_log(sw, sh);
     }
     {   /* The picture: the game's 4:3, or 16:9 in its widescreen mode. fit:
          * all of it, bars elsewhere -- also where the overlay goes, so it is
@@ -6579,6 +6609,8 @@ static int lsfg_show(uint32_t generated)
             swap = NULL;
         swap_wait_ns += SDL_GetTicksNS() - t0;
         main_wait_ns += SDL_GetTicksNS() - t0;
+        if (swap)
+            swapchain_size_log(sw, sh);
         if (swap)
             pdo_lsfg_record_output(c, f < generated ? (int)f : -1, ls_tex, ls_w, ls_h, swap, sw, sh);
         SDL_SubmitGPUCommandBuffer(c);

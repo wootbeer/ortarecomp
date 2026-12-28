@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- Android: the picture could have black bars at the sides and be stretched
+  when the system bars hid just as the game's window opened. Not seen in
+  Orta; the same SDL fault was found and fixed in Bulk Slash.
 - 21:9 with HUD Edges and Fit to window: Zoom: in a window narrower than
   21:9 the gauges and the radar were cut off with the picture's sides. They
   stay at the window's edges now.
