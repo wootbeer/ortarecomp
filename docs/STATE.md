@@ -160,7 +160,7 @@ offsets and the nearest game function (`sub_XXXXXXXX`), no symbols needed.
 10. Aspect 16:10 (issue 59; the 16:9 mode narrowed, HUD sprites widened
    about their edge in `hud_squeeze`) and Display > Black bars:
    Original is the console's picture (10/11 of the screen's width,
-   `tv_pixels`; patch 0051; cutscene letterbox up to 16:9), Reduced zooms
+   `tv_pixels`, not for pd1, which is 4:3; patch 0051; cutscene letterbox up to 16:9), Reduced zooms
    play, cutscenes and the pause menu 480/447 (`sub_0004DEC0` marks them):
    the bars above and below go, nothing of the view does, thin ones stay at
    the sides; menus and movies as Original. Display > Cutscene bars is the

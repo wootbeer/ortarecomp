@@ -23,6 +23,9 @@
   how much processor time movies and music take.
 - At 21:9 with HUD at Edges (and at 16:10), a gauge's frame could stay in
   the middle of the screen while its bar went to the side (issue 83).
+- Panzer Dragoon (Pandora's Box) is shown at exactly 4:3 again, nothing cut
+  off. It had been narrowed to 10/11 of that, as Orta's picture is on the
+  console, but its own is not drawn for it.
 - On long pages of the options menu the chosen line's highlight covered the
   bottom of the line above.
 

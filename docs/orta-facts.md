@@ -453,7 +453,9 @@ Measured on a console on a 16:9 TV: the picture 0.89-0.90 of the screen's
 width, centred, in play, cutscenes, menus and movies; the radar a circle;
 16 black lines above and below in play, about 65 and 77 in a cutscene, none
 in menus and movies. Our kernel left the setting at 0 (patch 0051), so the
-game took square pixels. pd1 asks for the 10:11 pixels too.
+game took square pixels. pd1 asks for the 10:11 pixels too, but has no
+10/11 anywhere in its code or data: it draws for square pixels, and we show
+it at 4:3 (`pdo_gfx_set_tv_pixels`).
 Handing the display object a new value mid-game (from Swap) switches the
 view at once; query 15's answer is read once, so 4:3 and widescreen do not
 switch until the next start.
