@@ -4,6 +4,10 @@
 
 ### Fixed
 
+- 21:9 shows more to the sides, as it was meant to: it showed 16:9's width
+  and cut a quarter off its height (issue 83). As much is seen up and down
+  as at 16:9 and 4:3 now, and a third more across than at 16:9.
+
 - Much less video memory at high resolutions with MSAA. The game puts its
   picture somewhere else in memory from one episode to the next, and each
   place kept its full buffers until the game was closed: about 10 GB by the

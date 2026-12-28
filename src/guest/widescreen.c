@@ -10,11 +10,16 @@
  * the aspect setting at 16:9 or 21:9 we set it, and the window pass shows
  * the frame at that shape (renderer.c, present_to_window).
  *
- * 21:9 widens the view further after the setup (sub_0003D020 below); the
- * HUD is squeezed back and the cutscene bars dropped in d3d_hle.c
- * (hud_squeeze, cutscene_bars). 16:10 (the Steam Deck) narrows it the same
- * way: as much is seen up and down, less to the sides, and the HUD's
- * pieces are widened back, each about the edge it is near. 16:10, 16:9 and
+ * The aspect value alone only scales the picture's height: the camera's
+ * angle is across the screen, and the game widens it by 4/3 itself in
+ * widescreen (0x00041470), so that 16:9 sees as much up and down as 4:3 and
+ * more to the sides. 21:9 takes both steps further (sub_0003D020 and
+ * sub_00041470 below); with the first alone it lost a quarter of 16:9's
+ * height (issue 83). The HUD is squeezed back and the cutscene bars dropped
+ * in d3d_hle.c (hud_squeeze, cutscene_bars). 16:10 (the Steam Deck) takes
+ * the first step back only: as much to the sides, a little more up and
+ * down; the HUD's pieces are widened back, each about the edge it is near.
+ * 16:10, 16:9 and
  * 21:9 switch at the next frame; 4:3 and widescreen only at the next
  * start, as the game sets that up once (and loads the widescreen versions
  * of its sprite layouts as it loads each screen, docs/orta-facts.md): the
@@ -142,6 +147,43 @@ void sub_0003D020(void)
     view_aspect = PDO_ASPECT_16_9;
     if (pdo_settings_get()->aspect == PDO_ASPECT_21_9 || pdo_settings_get()->aspect == PDO_ASPECT_16_10)
         apply_view_aspect(pdo_settings_get()->aspect);
+}
+
+/* The camera's setup, each frame: its angle across (0x00447594, 65536 a
+ * turn) goes to the projection and to 0x004475C0, which every 3D pass, the
+ * culling, the reticle and the lock-on work from; in widescreen widened so
+ * that its tangent is 4/3 of itself. At 21:9 it is given an angle a third
+ * wider the same way, so what is seen up and down stays 16:9's. The HUD's
+ * sprites have a projection of their own (0x31C7) and do not change. */
+static uint32_t angle_169;      /* the angle 16:9 would have had; 0: it has it */
+extern void sub_00041470_gen(void);
+void sub_00041470(void)
+{
+    uint32_t base = MEM32(0x00447594);
+
+    angle_169 = 0;
+    if (active && view_aspect == PDO_ASPECT_21_9 && (int32_t)base > 0 && base < 0x7000u) {
+        const float unit = SDL_PI_F / 65536.0f;     /* of half the angle */
+        float t = SDL_tanf((float)base * unit);
+
+        angle_169 = (uint32_t)(2.0f * SDL_roundf(SDL_atanf(t * (4.0f / 3.0f)) / (2.0f * unit)));
+        MEM32(0x00447594) = (uint32_t)SDL_roundf(SDL_atanf(t * (64.0f / 27.0f) / (16.0f / 9.0f)) / unit);
+    }
+    sub_00041470_gen();
+    MEM32(0x00447594) = base;
+}
+
+/* The radar's draw: its cone is 9/16 of the camera's angle in widescreen
+ * (3/4 in 4:3), near the same in both. At 21:9 too: made from 16:9's. */
+extern void sub_00031620_gen(void);
+void sub_00031620(void)
+{
+    uint32_t angle = MEM32(0x004475C0);
+
+    if (angle_169)
+        MEM32(0x004475C0) = angle_169;
+    sub_00031620_gen();
+    MEM32(0x004475C0) = angle;
 }
 
 /* Each frame (from Swap, on the game thread): the menu's 16:9, 21:9 or 16:10,
