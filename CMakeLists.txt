@@ -72,9 +72,10 @@ set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
 set(SDL_EXAMPLES OFF CACHE BOOL "" FORCE)
 # Our changes to SDL (patches/SDL/), kept here only: the Vulkan objects
 # behind SDL's GPU device, for frame generation (lsfg_present.cpp).
-# Applied once; re-running configure finds them already in place.
+# Applied once; re-running configure finds them already in place, and a new
+# patch makes the build configure again (CONFIGURE_DEPENDS).
 find_package(Git QUIET)
-file(GLOB PDO_SDL_PATCHES "${CMAKE_CURRENT_SOURCE_DIR}/patches/SDL/*.patch")
+file(GLOB PDO_SDL_PATCHES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/patches/SDL/*.patch")
 list(SORT PDO_SDL_PATCHES)
 foreach(patch ${PDO_SDL_PATCHES})
     execute_process(
@@ -184,7 +185,7 @@ if(EXISTS "${PDO_GEN_DIR}/recomp_dispatch.c")
     # Fixes we carry until they are merged upstream (patches/xboxrecomp/).
     # Applied once; re-running configure finds them already in place.
     find_package(Git QUIET)
-    file(GLOB PDO_XBOXRECOMP_PATCHES "${CMAKE_CURRENT_SOURCE_DIR}/patches/xboxrecomp/*.patch")
+    file(GLOB PDO_XBOXRECOMP_PATCHES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/patches/xboxrecomp/*.patch")
     list(SORT PDO_XBOXRECOMP_PATCHES)
     foreach(patch ${PDO_XBOXRECOMP_PATCHES})
         execute_process(
