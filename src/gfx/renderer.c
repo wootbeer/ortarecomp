@@ -6104,6 +6104,13 @@ static int output_eyes;
  * game's pixels, from the last presented frame. */
 static SDL_GPUViewport game_vp;
 static float game_fw, game_fh;
+static SDL_AtomicInt game_seen;     /* pdo_gfx_seen_across, in 65536ths; 0: nothing shown yet */
+
+float pdo_gfx_seen_across(void)
+{
+    int n = SDL_GetAtomicInt(&game_seen);
+    return n > 0 ? (float)n / 65536.0f : 1.0f;
+}
 
 bool pdo_gfx_pointer_on_game(float *gx, float *gy)
 {
@@ -6436,6 +6443,8 @@ static void present_to_window(SDL_GPUCommandBuffer *cmd)
             }
         }
         vp.max_depth = 1.0f;
+        if (!shown_movie && vp.w > 0.0f)
+            SDL_SetAtomicInt(&game_seen, (int)(SDL_min((float)sw / vp.w, 1.0f) * 65536.0f));
         game_vp = vp;                   /* where the pointer is on the picture (lightgun aim) */
         game_fw = (float)frame_w;
         game_fh = (float)frame_h;

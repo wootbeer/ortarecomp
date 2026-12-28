@@ -661,11 +661,12 @@ void pdo_settings_log(void)
     char line[512];
     const pdo_settings *s = pdo_settings_get();
     snprintf(line, sizeof line, "%gx, msaa %d, fxaa %d, anisotropy %d, bloom %d, frame interp %d, vertex programs on %s, "
-             "fixed function on %s, aspect %s%s%s%s, frame rate %d, save file %d, mouse aim %s %d%%%s, 3D %s %d %d",
+             "fixed function on %s, aspect %s%s, fit %s%s%s, frame rate %d, save file %d, mouse aim %s %d%%%s, 3D %s %d %d",
              s->render_scale2 / 2.0, s->msaa, s->fxaa,
              s->anisotropy, s->bloom, s->frame_interp, s->gpu_vertex ? "GPU" : "CPU", s->gpu_fixed ? "GPU" : "CPU",
              pdo_aspect_name(s->aspect),
              s->aspect == PDO_ASPECT_21_9 ? (s->hud_edges ? " (HUD edges)" : " (HUD centered)") : "",
+             s->fit == PDO_FIT_STRETCH ? "stretch" : s->fit == PDO_FIT_ZOOM ? "zoom" : "bars",
              s->zoom_bars ? ", black bars reduced" : "",
              s->cutscene_bars ? "" : ", cutscene bars removed",
              s->fps30 ? 30 : 60, s->save_slot,

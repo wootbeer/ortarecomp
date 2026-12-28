@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- 21:9 with HUD Edges and Fit to window: Zoom: in a window narrower than
+  21:9 the gauges and the radar were cut off with the picture's sides. They
+  stay at the window's edges now.
 - 21:9 shows more to the sides, as it was meant to: it showed 16:9's width
   and cut a quarter off its height (issue 83). As much is seen up and down
   as at 16:9 and 4:3 now, and a third more across than at 16:9.
