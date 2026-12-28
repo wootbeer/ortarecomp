@@ -720,11 +720,12 @@ scales it up. On the same frame the models on screen go to other vertex
 programs (ids keep growing: new programs each time). A dragon form change
 also switches programs, but not the size. The dragon is skinned through
 its program's constants, read through a0 (all 192 registers). The seven
+3D draws that read a render target in play are the dragon's parts reading
+the shadow map (0x00708000).
+
 The view's 512x384 target is at another address from one episode to the
 next (nine in a play through all of them), the effects' small ones too:
 about 24 targets in all, each in use for a while (`targets_trim`).
-3D draws that read a render target in play are the dragon's parts reading
-the shadow map (0x00708000).
 
 The camera update also leans the camera sideways and up or down: a spring
 at camera +0x230/+0x234 towards +0x140/+0x144, which are the camera's yaw x
