@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Much less video memory at high resolutions with MSAA. The game puts its
+  picture somewhere else in memory from one episode to the next, and each
+  place kept its full buffers until the game was closed: about 10 GB by the
+  end of a long session at 6x with 8x MSAA. They are given back when no
+  longer in use, which leaves about 2 GB. The log says how much they take.
+
 ## v0.1.26 (beta)
 
 ### Added
