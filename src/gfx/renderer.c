@@ -581,12 +581,14 @@ void pdo_gfx_set_draw_source(const void *src)
  * a square's width on a 4:3 TV (and of a 4:3 one's on a 16:9 TV) when the
  * game asks for it: 640 of the 704 across the screen, black at the sides.
  * Orta does, and draws for it: its camera takes the 10/11 into account and
- * its round radar is 1.1 times as wide as high in the picture's pixels. */
+ * its round radar is 1.1 times as wide as high in the picture's pixels.
+ * pd1 asks for it too but draws for square pixels (nothing in it knows the
+ * 10/11): narrowed, everything in it was too slim. It is shown at 4:3. */
 static bool tv_pixels;
 
 void pdo_gfx_set_tv_pixels(bool on)
 {
-    tv_pixels = on;
+    tv_pixels = on && pdo_program_active() == PDO_PROGRAM_ORTA;
 }
 
 void pdo_gfx_mark_barred(void)

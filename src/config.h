@@ -26,6 +26,7 @@ typedef struct pdo_settings {
     int  aspect;            /* PDO_ASPECT_*; 16:9 is the game's own widescreen mode */
     bool hud_edges;         /* 21:9: the HUD out to the screen's sides, not its 16:9 layout (d3d_hle.c) */
     bool zoom_bars;         /* Black bars Reduced: those above and below the view in play (renderer.c) */
+    bool cutscene_bars;     /* the letterbox of the real-time cutscenes, up to 16:9 (d3d_hle.c) */
     int  fit;               /* PDO_FIT_*: how the picture fills the window */
     int  movie_fit;         /* PDO_MOVIE_*: how a movie's picture fills it (renderer.c) */
     bool soft_filter;       /* TV-like vertical softening at presentation */

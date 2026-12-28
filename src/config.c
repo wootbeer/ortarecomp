@@ -23,7 +23,7 @@ char pdo_log_file[PDO_PATH_MAX];
 #define PDO_DEPTH_REVERSED_DEFAULT true
 #endif
 
-static pdo_settings settings = { .render_scale2 = 2, .msaa = 1, .aspect = PDO_ASPECT_4_3, .fit = PDO_FIT_BARS,
+static pdo_settings settings = { .render_scale2 = 2, .msaa = 1, .aspect = PDO_ASPECT_4_3, .fit = PDO_FIT_BARS, .cutscene_bars = true,
                                   .master_volume = 100, .gpu_vertex = true, .gpu_fixed = true,
                                   .lsfg_multiplier = 1, .anisotropy = 1, .mouse_aim = PDO_MOUSE_RELATIVE, .mouse_speed = 100, .show_building = true,
                                   .skip_logos = true, .rumble = 100, .touch_size = 100, .touch_opacity = 30, .hrtf = true, .depth_reversed = PDO_DEPTH_REVERSED_DEFAULT, .pic_contrast = 100,
@@ -267,6 +267,8 @@ static bool load_setting(pdo_config *cfg, const char *line, const char *value)
             settings.hud_edges = SDL_atoi(value) != 0;
         else if (strcmp(line, "zoom_bars") == 0)
             settings.zoom_bars = SDL_atoi(value) != 0;
+        else if (strcmp(line, "cutscene_bars") == 0)
+            settings.cutscene_bars = SDL_atoi(value) != 0;
         else if (strcmp(line, "movie_fit") == 0)
             settings.movie_fit = strcmp(value, "stretch") == 0    ? PDO_MOVIE_STRETCH
                                : strcmp(value, "zoom") == 0       ? PDO_MOVIE_ZOOM
@@ -389,6 +391,7 @@ static int config_text(const pdo_config *cfg, char *text, size_t cap)
                  "movie_fit=%s\n"
                  "hud_edges=%d\n"
                  "zoom_bars=%d\n"
+                 "cutscene_bars=%d\n"
                  "soft_filter=%d\n"
                  "master_volume=%d\n"
                  "show_fps=%d\n"
@@ -438,6 +441,7 @@ static int config_text(const pdo_config *cfg, char *text, size_t cap)
                  : settings.movie_fit == PDO_MOVIE_BARS ? "bars" : "original",
                  settings.hud_edges,
                  settings.zoom_bars,
+                 settings.cutscene_bars,
                  settings.soft_filter,
                  settings.master_volume, settings.show_fps, settings.show_building, settings.gpu_vertex,
                  settings.gpu_fixed, settings.frame_interp, settings.anisotropy, settings.bloom == 2 ? "high" : settings.bloom == 1 ? "low" : "off",
@@ -657,12 +661,13 @@ void pdo_settings_log(void)
     char line[512];
     const pdo_settings *s = pdo_settings_get();
     snprintf(line, sizeof line, "%gx, msaa %d, fxaa %d, anisotropy %d, bloom %d, frame interp %d, vertex programs on %s, "
-             "fixed function on %s, aspect %s%s%s, frame rate %d, save file %d, mouse aim %s %d%%%s, 3D %s %d %d",
+             "fixed function on %s, aspect %s%s%s%s, frame rate %d, save file %d, mouse aim %s %d%%%s, 3D %s %d %d",
              s->render_scale2 / 2.0, s->msaa, s->fxaa,
              s->anisotropy, s->bloom, s->frame_interp, s->gpu_vertex ? "GPU" : "CPU", s->gpu_fixed ? "GPU" : "CPU",
              pdo_aspect_name(s->aspect),
              s->aspect == PDO_ASPECT_21_9 ? (s->hud_edges ? " (HUD edges)" : " (HUD centered)") : "",
              s->zoom_bars ? ", black bars reduced" : "",
+             s->cutscene_bars ? "" : ", cutscene bars removed",
              s->fps30 ? 30 : 60, s->save_slot,
              s->mouse_aim == PDO_MOUSE_OFF ? "off" : s->mouse_aim == PDO_MOUSE_LIGHTGUN ? "lightgun" : "relative",
              s->mouse_speed, s->dual_stick ? ", dual-stick" : "",

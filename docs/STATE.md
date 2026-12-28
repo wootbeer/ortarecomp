@@ -1,6 +1,6 @@
 # Current state
 
-v0.1.25 (beta, Windows and Linux/Steam Deck; Android a preview, `android/`): Panzer Dragoon Orta plays
+v0.1.26 (beta, Windows and Linux/Steam Deck; Android a preview, `android/`): Panzer Dragoon Orta plays
 through all ten episodes and the ending, with music, movies, saves, bosses
 and Pandora's Box, the original Panzer Dragoon included. Changes are
 listed in `CHANGELOG.md`.
@@ -10,7 +10,7 @@ History and detail: `docs/archive/state-to-v0.1.md` (to the release) and
 ## How it fits together
 
 - `tools/recomp.py`: the USA `default.xbe` -> `gen/` through xboxrecomp
-  v0.13.1 and patches 0001-0053 (`patches/xboxrecomp/`), with seeds for
+  v0.13.1 and patches 0001-0054 (`patches/xboxrecomp/`), with seeds for
   functions the sweep misses (`tools/pdo_seeds.json`; every failed indirect
   call seen in play is seeded). 39 lifter jumps still go to stubs, all from
   data decoded as code.
@@ -41,7 +41,7 @@ History and detail: `docs/archive/state-to-v0.1.md` (to the release) and
 - Widescreen (`widescreen.c`): 16:9 is the game's own mode; 21:9 widens
   its view after the display setup, 16:9 <-> 21:9 mid-game from Swap, 4:3
   <-> wide at the next start. In `d3d_hle.c` the HUD routine's sprites are
-  squeezed back (`hud_squeeze`; HUD Edges sends corner pieces to the
+  squeezed back (`hud_squeeze`, by groups of touching sprites; HUD Edges sends corner pieces to the
   sides, but not with the cutscene bars or 20 frames of a full-screen
   backdrop, `hud_menu`: lightning flashes last 11-14) and at 21:9 the
   cutscene bars are dropped (`cutscene_bars`). The log says when Edges stops and
@@ -160,10 +160,11 @@ offsets and the nearest game function (`sub_XXXXXXXX`), no symbols needed.
 10. Aspect 16:10 (issue 59; the 16:9 mode narrowed, HUD sprites widened
    about their edge in `hud_squeeze`) and Display > Black bars:
    Original is the console's picture (10/11 of the screen's width,
-   `tv_pixels`; patch 0051; cutscene letterbox up to 16:9), Reduced zooms
+   `tv_pixels`, not for pd1, which is 4:3; patch 0051; cutscene letterbox up to 16:9), Reduced zooms
    play, cutscenes and the pause menu 480/447 (`sub_0004DEC0` marks them):
    the bars above and below go, nothing of the view does, thin ones stay at
-   the sides; menus and movies as Original.
+   the sides; menus and movies as Original. Display > Cutscene bars is the
+   real-time cutscenes' letterbox on its own (`cutscene_bars`; none at 21:9).
    Issue 60, no dragon on a Mali-G57: its logs show all three background
    makers stuck (35 s and more) on the interpreters' pipelines, the
    dragon's draws waiting behind. Now fs_wait on Mali from the start, and
