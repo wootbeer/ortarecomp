@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A likely cause of a stutter with some effects at very high settings (8x
+  with 8x MSAA), new in v0.1.27: the buffers of an effect's small picture
+  were given back after five seconds and made again each time it was used.
+  They are kept for five minutes now. The log says how long making them took.
+
 ## v0.1.27 (beta)
 
 ### Fixed

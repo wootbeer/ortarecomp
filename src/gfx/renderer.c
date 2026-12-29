@@ -2413,6 +2413,8 @@ static bool target_buffers(SDL_GPUCommandBuffer *cmd, rtarget *r)
 {
     SDL_GPUColorTargetInfo ct;
     SDL_GPUDepthStencilTargetInfo dt;
+    Uint64 t0 = SDL_GetTicksNS();
+    char what[80];
 
     if (r->depth)
         return true;
@@ -2435,7 +2437,9 @@ static bool target_buffers(SDL_GPUCommandBuffer *cmd, rtarget *r)
     dt.clear_depth = depth_rev ? 0.0f : 1.0f;
     SDL_EndGPURenderPass(SDL_BeginGPURenderPass(cmd, &ct, r->ms ? 1 : 0, &dt));
     r->stale = r->ms != NULL;
-    targets_log("a render target drawn to");
+    snprintf(what, sizeof what, "%ux%u render target drawn to, its buffers made in %.1f ms", r->w, r->h,
+             (double)(SDL_GetTicksNS() - t0) / 1e6);
+    targets_log(what);
     return true;
 }
 
@@ -2443,15 +2447,24 @@ static bool target_buffers(SDL_GPUCommandBuffer *cmd, rtarget *r)
  * memory from one episode to the next: two dozen targets in a whole game,
  * nine of them the view's size. Each kept its depth and samples to the end,
  * 700 MB apiece at 6x with 8x MSAA. Those not drawn to for a while give them
- * back and keep their picture; a shadow map's depth is its picture. */
-#define TARGET_IDLE 300     /* frames */
+ * back and keep their picture; a shadow map's depth is its picture. Small
+ * ones wait far longer: an effect's comes and goes in play (episode 2's
+ * 128x128 one, for a second or two at a time), and making its buffers again
+ * each time could be felt at 8x with 8x MSAA (96 MB). */
+#define TARGET_IDLE 300             /* frames */
+#define TARGET_IDLE_SMALL 18000     /* five minutes of play */
+static uint64_t target_idle_limit(const rtarget *r)
+{
+    return r->w * r->h <= 256 * 256 ? TARGET_IDLE_SMALL : TARGET_IDLE;
+}
+
 static void targets_trim(void)
 {
     int n = 0;
 
     for (int i = 0; i < ntargets; i++) {
         rtarget *r = &targets[i];
-        if (r->depth_only || !r->depth || replay_frames - r->drawn_cur < TARGET_IDLE)
+        if (r->depth_only || !r->depth || replay_frames - r->drawn_cur < target_idle_limit(r))
             continue;
         SDL_ReleaseGPUTexture(dev, r->depth);
         SDL_ReleaseGPUTexture(dev, r->ms);
