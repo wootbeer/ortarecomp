@@ -1,0 +1,26 @@
+--- a/src/gpu/vulkan/SDL_gpu_vulkan.c
++++ b/src/gpu/vulkan/SDL_gpu_vulkan.c
+@@ -4717,6 +4717,7 @@
+     windowData->width = swapchainSupportDetails.capabilities.currentExtent.width;
+     windowData->height = swapchainSupportDetails.capabilities.currentExtent.height;
+ #else
++    const Uint32 createWidth = windowData->swapchainCreateWidth, createHeight = windowData->swapchainCreateHeight;
+     windowData->width = SDL_clamp(
+         windowData->swapchainCreateWidth,
+         swapchainSupportDetails.capabilities.minImageExtent.width,
+@@ -4941,6 +4942,15 @@
+     }
+ 
+     windowData->needsSwapchainRecreate = false;
++#ifndef SDL_PLATFORM_APPLE
++    // Orta Recomp (patches/SDL/0006): once more if the window changed meanwhile, on another thread
++    // (Android): the line above cleared the flag that its event set
++    int now_w = 0, now_h = 0;
++    if (SDL_GetWindowSizeInPixels(windowData->window, &now_w, &now_h) && now_w > 0 && now_h > 0 &&
++        ((Uint32)now_w != createWidth || (Uint32)now_h != createHeight)) {
++        windowData->needsSwapchainRecreate = true;
++    }
++#endif
+     return true;
+ }
+ 

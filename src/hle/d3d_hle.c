@@ -2449,7 +2449,8 @@ static bool hud_sprite(uint32_t base, uint32_t stride, uint32_t first, uint32_t 
  * the 16:9 layout in the middle of the screen), or with Edges, for a sprite
  * in the top or bottom third: about the screen's left edge if it starts in
  * the left third and does not reach the right third, about the right edge
- * for the mirror case, else about the middle. The radar and the gauges go
+ * for the mirror case, else about the middle; the edge being the window's
+ * where Zoom cuts the picture's sides off. The radar and the gauges go
  * out to the sides, whole; menus and story text (across the middle) stay,
  * and so does all of a menu's or a cutscene's frame (hud_menu). A
  * sprite as wide as the screen (a background) is left as it is. Things
@@ -2492,6 +2493,12 @@ static hud_place hud_place_of(const float b[4], uint32_t first_vertex, uint32_t 
             p.anchor = -1.0f;
         else if (b[2] > 2.0f * w3 && b[0] >= w3)
             p.anchor = 1.0f;
+        /* Zoomed (Fit to window) into a narrower window, the picture's
+         * sides are cut off: the edge is the window's then, as far in as
+         * the 16:9 layout (Centered) has it. A left piece's edge, -1, goes
+         * to -seen: a + k(-1 - a) = -seen. */
+        if (p.k < 1.0f && p.anchor != 0.0f)
+            p.anchor *= (SDL_max(pdo_gfx_seen_across(), p.k) - p.k) / (1.0f - p.k);
     }
     return p;
 }

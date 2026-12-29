@@ -417,8 +417,17 @@ the aspect setting is 16:9. The game reads it once, at start.
 
 21:9: after the setup the aspect value is scaled by (64/27)/(16/9) and
 handed to the display object again (method +0x208, stdcall this and the
-value): the camera renders the wider view, nothing missing at the edges in
-episode 1. The HUD is laid out for 16:9 by about 20 functions reading the
+value). That is only the picture's height: the projection (0x00280170)
+takes the angle across the screen (65536 a turn), its focal length across
+is half the viewport over its tangent, and down that times the aspect
+value. The camera's setup (0x00041470, every frame, angle from 0x00447594)
+widens the angle itself when the flag is on, its tangent by 4/3, and keeps
+it at 0x004475C0, which all 3D passes and the culling use; the focal
+lengths at 0x0041A13C and 0x0041A140 place the reticle and the lock-on.
+Tangent up and down 0.578 at 4:3 and 16:9; at 21:9 too since
+`sub_00041470` widens by a third more (0.433 before: issue 83). The HUD's
+batches have a fixed angle (0x31C7, 70 degrees); the radar's cone is 9/16
+of the camera's in widescreen (0x00031620). The HUD is laid out for 16:9 by about 20 functions reading the
 flag (0x00011B90, 0x00032660 and 0x00069700 squeeze by 0.75 about x = 320,
 constants 0x0030CAA8 and 0x0030CAAC, the 0.75 shared by 32 places; others
 call helpers such as 0x0003E640), which queue sprites drawn later in one
@@ -722,6 +731,10 @@ also switches programs, but not the size. The dragon is skinned through
 its program's constants, read through a0 (all 192 registers). The seven
 3D draws that read a render target in play are the dragon's parts reading
 the shadow map (0x00708000).
+
+The view's 512x384 target is at another address from one episode to the
+next (nine in a play through all of them), the effects' small ones too:
+about 24 targets in all, each in use for a while (`targets_trim`).
 
 The camera update also leans the camera sideways and up or down: a spring
 at camera +0x230/+0x234 towards +0x140/+0x144, which are the camera's yaw x

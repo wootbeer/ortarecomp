@@ -290,6 +290,10 @@ uint64_t pdo_gfx_take_texture_ns(void);
 uint64_t pdo_gfx_take_pipeline_ns(uint32_t *made);
 /* Time spent waiting for a swapchain image (the GPU behind) since the last call. */
 uint64_t pdo_gfx_take_swap_wait_ns(void);
+/* How much of the picture's width the window shows, 0 to 1: under 1 with
+ * Fit to window: Zoom in a window narrower than the picture. Of the last
+ * picture shown that was not a movie. */
+float pdo_gfx_seen_across(void);
 /* Render passes, multisample seeds, snapshots and copies since the last call. */
 void pdo_gfx_take_pass_counts(uint32_t out[4]);
 
