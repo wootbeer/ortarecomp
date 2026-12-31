@@ -2406,6 +2406,28 @@ static void targets_log(const char *why)
             all / 1048576.0, ntargets, full);
 }
 
+#define TARGET_IDLE 300             /* frames without a draw */
+#define TARGET_IDLE_SMALL 18000     /* a small one: five minutes of play */
+
+static bool target_idle(const rtarget *r)
+{
+    return replay_frames - r->drawn_cur >= TARGET_IDLE;
+}
+
+/* The depth and samples of an idle target of r's size, for r. */
+static bool target_take_spare(rtarget *r)
+{
+    for (rtarget *t = targets; t < targets + ntargets; t++)
+        if (t != r && !t->depth_only && t->depth && t->pw == r->pw && t->ph == r->ph && target_idle(t)) {
+            r->depth = t->depth;
+            r->ms = t->ms;
+            t->depth = t->ms = NULL;
+            t->stale = false;
+            return true;
+        }
+    return false;
+}
+
 /* Before a pass on r: its depth and samples, if it has none. The picture it
  * has is drawn into the samples by the pass (stale); the depth is at the
  * far end, as after a clear. */
@@ -2414,11 +2436,13 @@ static bool target_buffers(SDL_GPUCommandBuffer *cmd, rtarget *r)
     SDL_GPUColorTargetInfo ct;
     SDL_GPUDepthStencilTargetInfo dt;
     Uint64 t0 = SDL_GetTicksNS();
-    char what[80];
+    char what[96];
+    bool spare;
 
     if (r->depth)
         return true;
-    if (!make_target_as(r->pw, r->ph, NULL, &r->depth, &r->ms, false)) {
+    spare = target_take_spare(r);
+    if (!spare && !make_target_as(r->pw, r->ph, NULL, &r->depth, &r->ms, false)) {
         static bool told;
         if (!told)
             SDL_Log("gfx: no memory to draw to a %ux%u render target (%s)", r->pw, r->ph, SDL_GetError());
@@ -2437,8 +2461,8 @@ static bool target_buffers(SDL_GPUCommandBuffer *cmd, rtarget *r)
     dt.clear_depth = depth_rev ? 0.0f : 1.0f;
     SDL_EndGPURenderPass(SDL_BeginGPURenderPass(cmd, &ct, r->ms ? 1 : 0, &dt));
     r->stale = r->ms != NULL;
-    snprintf(what, sizeof what, "%ux%u render target drawn to, its buffers made in %.1f ms", r->w, r->h,
-             (double)(SDL_GetTicksNS() - t0) / 1e6);
+    snprintf(what, sizeof what, "%ux%u render target drawn to, its buffers %s in %.1f ms", r->w, r->h,
+             spare ? "taken from an idle one" : "made", (double)(SDL_GetTicksNS() - t0) / 1e6);
     targets_log(what);
     return true;
 }
@@ -2447,15 +2471,29 @@ static bool target_buffers(SDL_GPUCommandBuffer *cmd, rtarget *r)
  * memory from one episode to the next: two dozen targets in a whole game,
  * nine of them the view's size. Each kept its depth and samples to the end,
  * 700 MB apiece at 6x with 8x MSAA. Those not drawn to for a while give them
- * back and keep their picture; a shadow map's depth is its picture. Small
- * ones wait far longer: an effect's comes and goes in play (episode 2's
- * 128x128 one, for a second or two at a time), and making its buffers again
- * each time could be felt at 8x with 8x MSAA (96 MB). */
-#define TARGET_IDLE 300             /* frames */
-#define TARGET_IDLE_SMALL 18000     /* five minutes of play */
-static uint64_t target_idle_limit(const rtarget *r)
+ * back and keep their picture; a shadow map's depth is its picture. But
+ * effects' come and go in play, and their buffers must not be made anew each
+ * time: the laser berserk draws into a second view-sized target for three
+ * seconds, 1.1 GB at 8x with 8x MSAA, which stopped the game at each use.
+ * So one idle set of a size still drawn to is kept for the next that needs
+ * it (target_buffers), and small ones (episode 2's 128x128) keep theirs. */
+static bool target_kept(const rtarget *r)
 {
-    return r->w * r->h <= 256 * 256 ? TARGET_IDLE_SMALL : TARGET_IDLE;
+    bool in_use = false;
+
+    if (!target_idle(r))
+        return true;
+    if (r->w * r->h <= 256 * 256)
+        return replay_frames - r->drawn_cur < TARGET_IDLE_SMALL;
+    for (const rtarget *t = targets; t < targets + ntargets; t++) {
+        if (t == r || t->depth_only || !t->depth || t->pw != r->pw || t->ph != r->ph)
+            continue;
+        if (!target_idle(t))
+            in_use = true;
+        else if (t->drawn_cur > r->drawn_cur || (t->drawn_cur == r->drawn_cur && t < r))
+            return false;       /* that one is the spare */
+    }
+    return in_use;
 }
 
 static void targets_trim(void)
@@ -2464,7 +2502,7 @@ static void targets_trim(void)
 
     for (int i = 0; i < ntargets; i++) {
         rtarget *r = &targets[i];
-        if (r->depth_only || !r->depth || replay_frames - r->drawn_cur < target_idle_limit(r))
+        if (r->depth_only || !r->depth || target_kept(r))
             continue;
         SDL_ReleaseGPUTexture(dev, r->depth);
         SDL_ReleaseGPUTexture(dev, r->ms);

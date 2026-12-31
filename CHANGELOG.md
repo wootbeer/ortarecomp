@@ -4,10 +4,12 @@
 
 ### Fixed
 
-- A likely cause of a stutter with some effects at very high settings (8x
-  with 8x MSAA), new in v0.1.27: the buffers of an effect's small picture
-  were given back after five seconds and made again each time it was used.
-  They are kept for five minutes now. The log says how long making them took.
+- A stutter at each use of the heavy form's laser berserk at very high
+  settings (8x with 8x MSAA), new in v0.1.27. The attack draws into a second
+  full view, whose buffers (1.1 GB there) were given back after five seconds
+  and made again each time. One spare set is kept while playing now, and
+  small effects keep theirs, so up to about 1.1 GB more is in use at those
+  settings than in v0.1.27. The log says how long making buffers took.
 
 ## v0.1.27 (beta)
 

@@ -735,8 +735,9 @@ the shadow map (0x00708000).
 The view's 512x384 target is at another address from one episode to the
 next (nine in a play through all of them), the effects' small ones too:
 about 24 targets in all, each in use for a while (`targets_trim`). Some
-effects' come and go in play: episode 2's 128x128 one (A8R8G8B8) for a
-second or two at a time, seconds apart.
+effects' come and go in play: the laser berserk's second 512x384 one (at
+0x011B8000 in episode 1) for about three seconds, episode 2's 128x128 one
+(A8R8G8B8) for a second or two at a time.
 
 The camera update also leans the camera sideways and up or down: a spring
 at camera +0x230/+0x234 towards +0x140/+0x144, which are the camera's yaw x
